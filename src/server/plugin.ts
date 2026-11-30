@@ -1,0 +1,439 @@
+import { execFile, spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
+import type { Dirent, Stats } from "node:fs";
+import { access, open, readFile, readdir, stat } from "node:fs/promises";
+import { homedir } from "node:os";
+import { basename, isAbsolute, join } from "node:path";
+import { promisify } from "node:util";
+
+import type {
+  JsonObject,
+  JsonValue,
+  PiWebServerPluginV5,
+} from "@jmfederico/pi-web/server-plugin-api";
+
+const exec = promisify(execFile);
+
+const JOB_NAME = /^[a-z0-9-]+$/;
+const RUN_ID = /^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}$/;
+const LIST_TIMEOUT_MS = 10_000;
+const RUN_PROBE_MS = 400;
+const MAX_LOG_BYTES = 64 * 1024;
+
+type Settings = {
+  binary: string;
+  stateDir: string | undefined;
+  config: string | undefined;
+};
+
+type ListedJob = Record<string, unknown> & { name: string };
+
+type Receipt = {
+  job: string;
+  runId: string;
+  startedAt: string;
+  status: string | undefined;
+  durationSeconds: number | null;
+  log: string;
+};
+
+type JobSummary = {
+  name: string;
+  schedule: string;
+  enabled: boolean;
+  locks: string[];
+  status: string;
+  startedAt: string | null;
+  durationSeconds: number | null;
+  nextAt: string | null;
+  runId: string | null;
+  running: boolean;
+};
+
+type Overview = {
+  version: 1;
+  config: { path: string; exists: boolean };
+  stateDir: string;
+  jobs: JobSummary[];
+};
+
+type RunResult = { started: true; name: string; finished?: true };
+
+type StopResult = { stopped: true; name: string; message: string };
+
+type LogResult = {
+  name: string;
+  runId: string;
+  status: string | undefined;
+  log: string;
+};
+
+type ExecFailure = Error & {
+  code?: string | number;
+  stderr?: string;
+  killed?: boolean;
+  signal?: string;
+};
+
+type ProbeResult =
+  | { state: "running" }
+  | { state: "error"; error: Error }
+  | { state: "exit"; code: number | null; signal: string | null };
+
+const plugin: PiWebServerPluginV5 = {
+  apiVersion: 5,
+  name: "Jobs",
+  activate(context) {
+    const settings = readSettings(context.settings);
+    return {
+      peer: {
+        async request({ scope, operation, input, signal }) {
+          if (scope.kind !== "workspace") {
+            throw new Error("Jobs requires a workspace");
+          }
+          try {
+            switch (operation) {
+              case "overview":
+                return asJson(await overview(scope.workspace.path, settings, signal));
+              case "run":
+                return asJson(await runJob(scope.workspace.path, settings, input, signal));
+              case "stop":
+                return asJson(await stopJob(settings, input));
+              case "logs":
+                return asJson(await readLog(settings, input, signal));
+              default:
+                throw new Error(`Unknown Jobs operation: ${String(operation)}`);
+            }
+          } catch (error) {
+            context.logger.error("Jobs request failed", {
+              operation,
+              error: error instanceof Error ? error.message : String(error),
+            });
+            throw error;
+          }
+        },
+      },
+    };
+  },
+};
+
+export default plugin;
+
+/** The peer protocol carries JSON, so a response built from validated fields is JSON. */
+function asJson(value: unknown): JsonValue {
+  return value as JsonValue;
+}
+
+function readSettings(value: JsonObject): Settings {
+  const source = recordOf(value) ?? {};
+  const configuredBinary = source["binary"];
+  const binary = typeof configuredBinary === "string" && configuredBinary.trim() !== ""
+    ? resolveBinary(configuredBinary.trim())
+    : resolveBinary((process.env["JOBCTL_BIN"] || "jobctl").trim());
+  const configuredStateDir = source["stateDir"];
+  const configuredConfig = source["config"];
+  return {
+    binary,
+    stateDir: typeof configuredStateDir === "string" && configuredStateDir.trim() !== ""
+      ? configuredStateDir.trim()
+      : undefined,
+    config: typeof configuredConfig === "string" && configuredConfig.trim() !== ""
+      ? configuredConfig.trim()
+      : undefined,
+  };
+}
+
+function resolveBinary(value: string): string {
+  if (value === "~" || value.startsWith("~/") || value.includes("/")) {
+    return resolvePath(value, process.cwd());
+  }
+  return value;
+}
+
+async function overview(workspacePath: string, settings: Settings, signal: AbortSignal | undefined): Promise<Overview> {
+  const config = configPath(workspacePath, settings);
+  const stateDir = stateDirectory(settings);
+  if (!(await exists(config))) {
+    return { version: 1, config: { path: config, exists: false }, stateDir, jobs: [] };
+  }
+  const listed = await listJobs(config, stateDir, settings, signal);
+  const jobs = await Promise.all(listed.map(async (job): Promise<JobSummary> => {
+    const receipt = await latestReceipt(stateDir, job.name);
+    const status = receipt?.status ?? stringOf(job["status"]) ?? "never";
+    const locks = job["locks"];
+    return {
+      name: job.name,
+      schedule: stringOf(job["schedule"]) ?? "",
+      enabled: job["enabled"] !== false,
+      locks: Array.isArray(locks) ? locks.filter((lock): lock is string => typeof lock === "string") : [],
+      status,
+      startedAt: receipt?.startedAt ?? stringOf(job["startedAt"]),
+      durationSeconds: numeric(receipt?.durationSeconds ?? job["durationSeconds"]),
+      nextAt: stringOf(job["nextAt"]),
+      runId: receipt?.runId ?? null,
+      running: status === "running",
+    };
+  }));
+  jobs.sort((left, right) => left.name.localeCompare(right.name));
+  return { version: 1, config: { path: config, exists: true }, stateDir, jobs };
+}
+
+async function listJobs(
+  config: string,
+  stateDir: string,
+  settings: Settings,
+  signal: AbortSignal | undefined,
+): Promise<ListedJob[]> {
+  const { stdout } = await jobctl(settings, ["list", "--json", "--config", config, "--state-dir", stateDir], signal);
+  let value: unknown;
+  try {
+    value = JSON.parse(stdout);
+  } catch {
+    throw new Error("jobctl list returned invalid JSON");
+  }
+  if (!Array.isArray(value)) throw new Error("jobctl list returned an unexpected response");
+  return value.filter(isListedJob);
+}
+
+function isListedJob(value: unknown): value is ListedJob {
+  const record = recordOf(value);
+  return record !== undefined && typeof record["name"] === "string";
+}
+
+async function runJob(
+  workspacePath: string,
+  settings: Settings,
+  input: JsonValue,
+  signal: AbortSignal | undefined,
+): Promise<RunResult> {
+  const name = jobName(input);
+  const config = configPath(workspacePath, settings);
+  const stateDir = stateDirectory(settings);
+  if (!(await exists(config))) throw new Error("jobs.toml was not found in this workspace");
+  const listed = await listJobs(config, stateDir, settings, signal);
+  if (!listed.some((job) => job.name === name)) throw new Error(`Unknown job: ${name}`);
+  const child = startJobctl(settings, [
+    "run", name, "--config", config, "--state-dir", stateDir, "--trigger", "manual",
+  ]);
+  const stderr = collectStderr(child);
+  const early = await probe(child);
+  if (early.state === "running") {
+    child.removeAllListeners("error");
+    child.unref();
+    return { started: true, name };
+  }
+  if (early.state === "error") throw new Error(early.error.message);
+  if (early.code !== 0) {
+    throw new Error(stderr().trim() || `jobctl run exited with ${early.code ?? early.signal}`);
+  }
+  return { started: true, name, finished: true };
+}
+
+async function stopJob(settings: Settings, input: JsonValue): Promise<StopResult> {
+  const name = jobName(input);
+  const stateDir = stateDirectory(settings);
+  const receipt = await latestReceipt(stateDir, name);
+  if (receipt === null || receipt.status !== "running") {
+    throw new Error(`Job ${name} is not running`);
+  }
+  const child = startJobctl(settings, ["stop", name, "--state-dir", stateDir]);
+  const stderr = collectStderr(child);
+  const early = await probe(child);
+  if (early.state === "running") {
+    child.removeAllListeners("error");
+    child.unref();
+    return { stopped: true, name, message: `Stop requested for ${name}.` };
+  }
+  if (early.state === "error") throw new Error(early.error.message);
+  if (early.code !== 0) {
+    if (/unknown command|unknown flag|unexpected argument/i.test(stderr())) {
+      const unsupported = new Error(
+        "This jobctl version has no stop command. Update jobctl to a version that includes it.",
+      ) as ExecFailure;
+      unsupported.code = "stop-unsupported";
+      throw unsupported;
+    }
+    throw new Error(stderr().trim() || `jobctl stop exited with ${early.code ?? early.signal}`);
+  }
+  return { stopped: true, name, message: stderr().trim() || `Stopped ${name}.` };
+}
+
+function startJobctl(settings: Settings, args: string[]): ChildProcess {
+  return spawn(settings.binary, args, {
+    env: process.env,
+    stdio: ["ignore", "ignore", "pipe"],
+    detached: true,
+  });
+}
+
+function collectStderr(child: ChildProcess): () => string {
+  let stderr = "";
+  if (child.stderr) {
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk: string) => {
+      stderr = (stderr + chunk).slice(-8192);
+    });
+  }
+  return () => stderr;
+}
+
+function probe(child: ChildProcess): Promise<ProbeResult> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve({ state: "running" }), RUN_PROBE_MS);
+    child.once("error", (error) => {
+      clearTimeout(timer);
+      resolve({ state: "error", error });
+    });
+    child.once("exit", (code, signal) => {
+      clearTimeout(timer);
+      resolve({ state: "exit", code, signal });
+    });
+  });
+}
+
+async function readLog(settings: Settings, input: JsonValue, signal: AbortSignal | undefined): Promise<LogResult> {
+  const name = jobName(input);
+  const stateDir = stateDirectory(settings);
+  const receipt = await latestReceipt(stateDir, name);
+  if (receipt === null) throw new Error(`No run recorded for ${name}`);
+  const path = join(stateDir, "runs", name, receipt.runId, basename(receipt.log || "output.log"));
+  let info: Stats;
+  try {
+    info = await stat(path);
+  } catch {
+    throw new Error(`No log for the latest run of ${name}`);
+  }
+  const start = Math.max(0, info.size - MAX_LOG_BYTES);
+  const handle = await open(path, "r");
+  try {
+    const buffer = Buffer.alloc(info.size - start);
+    await handle.read(buffer, 0, buffer.length, start);
+    if (signal?.aborted) throw new Error("Request cancelled");
+    return { name, runId: receipt.runId, status: receipt.status, log: buffer.toString("utf8") };
+  } finally {
+    await handle.close();
+  }
+}
+
+async function latestReceipt(stateDir: string, name: string): Promise<Receipt | null> {
+  const base = join(stateDir, "runs", name);
+  let entries: Dirent[];
+  try {
+    entries = await readdir(base, { withFileTypes: true });
+  } catch {
+    return null;
+  }
+  let latest: Receipt | null = null;
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !RUN_ID.test(entry.name)) continue;
+    let value: unknown;
+    try {
+      value = JSON.parse(await readFile(join(base, entry.name, "meta.json"), "utf8"));
+    } catch {
+      continue;
+    }
+    const receipt = recordOf(value);
+    if (receipt === undefined || receipt["job"] !== name) continue;
+    const startedAt = stringOf(receipt["startedAt"]);
+    if (startedAt === null || !Number.isFinite(Date.parse(startedAt))) continue;
+    if (latest !== null && Date.parse(startedAt) <= Date.parse(latest.startedAt)) continue;
+    latest = {
+      job: name,
+      runId: entry.name,
+      startedAt,
+      status: stringOf(receipt["status"]) ?? undefined,
+      durationSeconds: numeric(receipt["durationSeconds"]),
+      log: stringOf(receipt["log"]) ?? "output.log",
+    };
+  }
+  return latest;
+}
+
+async function jobctl(
+  settings: Settings,
+  args: string[],
+  signal: AbortSignal | undefined,
+  timeout = LIST_TIMEOUT_MS,
+): Promise<{ stdout: string; stderr: string }> {
+  try {
+    const result = await exec(settings.binary, args, {
+      timeout,
+      signal,
+      maxBuffer: 1 << 20,
+      env: process.env,
+      windowsHide: true,
+    });
+    return { stdout: String(result.stdout), stderr: String(result.stderr) };
+  } catch (error) {
+    const failure: ExecFailure = error instanceof Error ? error : new Error(String(error));
+    if (failure.code === "ENOENT") {
+      const missing = new Error(
+        `jobctl was not found at ${settings.binary}. Set plugins.jobs.settings.binary to its path.`,
+      ) as ExecFailure;
+      missing.code = "jobctl-missing";
+      throw missing;
+    }
+    if (signal?.aborted) {
+      const aborted = new Error("Request cancelled");
+      aborted.name = "AbortError";
+      throw aborted;
+    }
+    if (failure.killed || failure.code === "ETIMEDOUT" || failure.signal) {
+      throw new Error(`jobctl ${args[0] ?? ""} did not finish within ${Math.round(timeout / 1000)} s`);
+    }
+    const detail = String(failure.stderr || failure.message || "").trim();
+    const rejected = new Error(detail || `jobctl ${args[0] ?? ""} failed`) as ExecFailure;
+    rejected.code = typeof failure.code === "number" ? failure.code : "jobctl-failed";
+    throw rejected;
+  }
+}
+
+function jobName(input: JsonValue): string {
+  const record = recordOf(input);
+  if (record === undefined) throw new Error("A job name is required");
+  const name = record["name"];
+  if (typeof name !== "string" || !JOB_NAME.test(name)) throw new Error("Invalid job name");
+  return name;
+}
+
+function configPath(workspacePath: string, settings: Settings): string {
+  if (settings.config !== undefined) return resolvePath(settings.config, workspacePath);
+  return join(workspacePath, "jobs.toml");
+}
+
+function stateDirectory(settings: Settings): string {
+  if (settings.stateDir !== undefined) return resolvePath(settings.stateDir, homedir());
+  if (process.env["JOBCTL_STATE_DIR"]) return resolvePath(process.env["JOBCTL_STATE_DIR"], process.cwd());
+  const stateHome = process.env["XDG_STATE_HOME"];
+  if (stateHome) return join(resolvePath(stateHome, homedir()), "jobctl");
+  return join(homedir(), ".local", "state", "jobctl");
+}
+
+function resolvePath(value: string, base: string): string {
+  let text = value;
+  if (text === "~") text = homedir();
+  else if (text.startsWith("~/")) text = join(homedir(), text.slice(2));
+  return isAbsolute(text) ? text : join(base, text);
+}
+
+function numeric(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function stringOf(value: unknown): string | null {
+  return typeof value === "string" ? value : null;
+}
+
+function recordOf(value: unknown): Record<string, unknown> | undefined {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
+  return value as Record<string, unknown>;
+}
+
+async function exists(path: string): Promise<boolean> {
+  try {
+    await access(path);
+    return true;
+  } catch {
+    return false;
+  }
+}

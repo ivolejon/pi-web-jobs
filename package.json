@@ -28,12 +28,25 @@
     ]
   },
   "scripts": {
-    "test": "node --test"
+    "build": "tsc -p tsconfig.browser.json && tsc -p tsconfig.server.json",
+    "check": "tsc -p tsconfig.browser.json --noEmit && tsc -p tsconfig.server.json --noEmit",
+    "prepack": "npm run build",
+    "test": "npm run build && node --test"
+  },
+  "homepage": "https://github.com/ivolejon/pi-web-jobs#readme",
+  "bugs": {
+    "url": "https://github.com/ivolejon/pi-web-jobs/issues"
   },
   "files": [
     "browser",
     "server",
     "README.md",
     "LICENSE"
-  ]
+  ],
+  "devDependencies": {
+    "@jmfederico/pi-web": "1.202611.6",
+    "@types/node": "26.6.11",
+    "lit": "3.3.3",
+    "typescript": "7.0.2"
+  }
 }
