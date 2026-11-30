@@ -4,10 +4,30 @@
   <meta charset="utf-8" />
   <title>Jobs panel preview</title>
   <style>
-    /* The host supplies these through the stylesheet integration. This preview does not. */
-    :root { font-family: ui-sans-serif, system-ui, sans-serif; color: #1c2024; background: #fff; }
-    body { margin: 0; }
-    .ui-button { font: inherit; padding: 5px 10px; border: 1px solid #c8ccd0; border-radius: 6px; background: #fff; cursor: pointer; }
+    /* The host supplies these through the stylesheet integration. This preview uses the paper palette. */
+    :root {
+      font-family: ui-sans-serif, system-ui, sans-serif;
+      --pi-bg: #f7f1e6;
+      --pi-surface: #f5f5f5;
+      --pi-text: #202020;
+      --pi-muted: #626262;
+      --pi-accent: #6430d8;
+      --pi-success: #287044;
+      --pi-danger: #b3261e;
+      --pi-border: #c9bca8;
+      color: var(--pi-text);
+      background: var(--pi-bg);
+    }
+    body { margin: 0; background: var(--pi-bg); }
+    .ui-button {
+      font: inherit;
+      padding: 5px 10px;
+      border: 1px solid var(--pi-border);
+      border-radius: 6px;
+      background: var(--pi-surface);
+      color: var(--pi-text);
+      cursor: pointer;
+    }
     .ui-button:disabled { opacity: .5; cursor: default; }
   </style>
 </head>
@@ -79,20 +99,33 @@
       jobs,
     };
 
+    const log = [
+      "nightly gate: testing a8471736",
+      "nightly gate: previous record: nightly/gate-2026-11-27",
+      "nightly gate: decision: run",
+      "nightly gate: round: 20261127T155422Z-a8471736",
+      ...Array.from({ length: 70 }, (_, index) => `  ok ${index + 1} - a test case passed`),
+      "--- PASS: the whole suite",
+      "done",
+    ].join("\n");
+
     const peer = {
       async request(operation, input) {
         if (operation === "overview") return data;
         if (operation === "logs") {
           return {
             name: input.name,
-            runId: "20261127T195422Z-a1b2c3",
-            status: "running",
-            log: "nightly gate: testing a8471736\nnightly gate: decision: run\nnightly gate: round: 20261127T155422Z-a8471736\n...\n",
+            runId: "20261127T191000Z-d4e5f6",
+            status: "passed",
+            log,
           };
         }
         return { message: "ok" };
       },
     };
+
+    // The log is remembered per workspace; this is what a reload restores.
+    sessionStorage.setItem("jobs.log:w", "go-test");
 
     document.getElementById("panel").context = {
       workspace: { id: "w", projectId: "p", label: "example" },

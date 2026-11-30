@@ -5,8 +5,9 @@ running now. **Run** starts a job, **Stop** ends a running job, and **Log** show
 
 ![The Jobs tab with sample data](https://raw.githubusercontent.com/ivolejon/pi-web-jobs/main/docs/images/jobs-tab.png)
 
-*The tab with sample data. The buttons use PI WEB's shared styles when the plugin runs in the host; this
-preview renders the layout without them.*
+*The tab with sample data. A running job, a passed job, a failed job and a never-run job, with the log restored
+at its bottom after a reload. The preview uses the paper palette; the host supplies the same tokens and its
+button styles.*
 
 ## Why this tab
 
@@ -98,6 +99,13 @@ Restart the session daemon after a settings change.
 | Log | The last 64 KiB of the newest run's `output.log` |
 
 The tab refreshes every two seconds while it is open and when the workspace's files change.
+
+Status, card and row colours use the PI WEB theme tokens, not hard-coded colours: `--pi-bg` for the job
+background, `--pi-success` and `--pi-danger` for the check and cross, `--pi-accent` for a running spinner and
+`--pi-muted` for a never-run dash. The tab follows the selected light, dark or paper theme.
+
+The open log is remembered per workspace in session storage. After a page reload it reopens and scrolls to the
+bottom. A refresh keeps your scroll position unless you were already at the bottom.
 
 **Run** runs `jobctl run NAME --trigger manual`. A busy lock, an invalid config or an unknown job is shown in the
 tab; jobctl's own run receipt and log are the record.
