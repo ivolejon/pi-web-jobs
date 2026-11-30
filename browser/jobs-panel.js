@@ -1,6 +1,7 @@
 import { formatElapsed, formatTimestamp, groupJobs, isOverview, statusText } from "./view.js";
 
 const REFRESH_MS = 2000;
+const SVG_NS = "http://www.w3.org/2000/svg";
 
 const style = `
   :host { display: block; height: 100%; overflow: auto; }
@@ -14,15 +15,29 @@ const style = `
   .muted { opacity: .65; font-size: .85rem; }
   .empty { margin: 0; }
   .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; }
-  .card { display: flex; flex-direction: column; gap: 8px; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); border-radius: 8px; padding: 12px; }
+  .card {
+    display: flex; flex-direction: column; gap: 8px;
+    background: var(--pi-surface, color-mix(in srgb, currentColor 4%, transparent));
+    border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+    border-radius: 8px; padding: 12px;
+  }
   .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   table { width: 100%; border-collapse: collapse; font-size: .9rem; }
   th, td { padding: 6px 8px; text-align: left; vertical-align: top; border-bottom: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
   th { font-size: .8rem; font-weight: 600; opacity: .7; }
+  tbody tr { background: var(--pi-surface, color-mix(in srgb, currentColor 4%, transparent)); }
+  tbody tr:hover { background: var(--pi-surface-hover, var(--pi-surface)); }
   .notice { margin: 0; }
-  .error { border: 1px solid color-mix(in srgb, #c33 45%, transparent); border-radius: 8px; padding: 10px 12px; }
+  .error { border: 1px solid color-mix(in srgb, var(--pi-danger, #c33) 45%, transparent); border-radius: 8px; padding: 10px 12px; }
   .error p { margin: 6px 0 0; }
   pre { margin: 0; padding: 10px; border-radius: 8px; background: color-mix(in srgb, currentColor 7%, transparent); max-height: 340px; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: .8rem; }
+  .status-icon { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .status-passed { color: var(--pi-success, var(--pi-accent, #6d4aff)); }
+  .status-failed, .status-timed_out, .status-start_failed { color: var(--pi-danger, var(--pi-error, #c0392b)); }
+  .status-interrupted, .status-never { color: var(--pi-muted, var(--pi-text, currentColor)); opacity: .75; }
+  .status-running { color: var(--pi-accent, #6d4aff); }
+  .spin { animation: jobs-spin 1s linear infinite; transform-origin: 12px 12px; }
+  @keyframes jobs-spin { to { transform: rotate(360deg); } }
 `;
 
 export function defineJobsPanel() {
@@ -45,6 +60,9 @@ class JobsPanel extends HTMLElement {
   #notice;
   #busy = new Set();
   #log;
+  #logPre;
+  #logToken = 0;
+  #forceLogBottom = false;
 
   constructor() {
     super();
@@ -61,7 +79,14 @@ class JobsPanel extends HTMLElement {
   }
 
   set context(value) {
+    const previous = this.#context;
     this.#context = value;
+    if (previous?.workspace?.id !== value?.workspace?.id) {
+      this.#logToken += 1;
+      this.#log = undefined;
+      this.#logPre = undefined;
+      this.#forceLogBottom = false;
+    }
     if (this.isConnected) this.#start();
     else this.#render();
   }
@@ -89,6 +114,8 @@ class JobsPanel extends HTMLElement {
   #start() {
     this.#stop();
     void this.#reload();
+    const stored = this.#storedLog();
+    if (this.#log === undefined && stored !== undefined) void this.#showLog(stored);
     this.#timer = setInterval(() => {
       if (!document.hidden) void this.#reload(true);
     }, REFRESH_MS);
@@ -178,18 +205,59 @@ class JobsPanel extends HTMLElement {
   async #showLog(name) {
     const peer = this.#peer();
     if (peer === undefined) return;
+    const token = ++this.#logToken;
+    this.#storeLog(name);
+    this.#forceLogBottom = true;
     this.#log = { name, loading: true };
     this.#render();
     try {
       const result = await peer.request("logs", { name });
-      this.#log = { name, content: typeof result?.log === "string" ? result.log : "", status: result?.status };
+      if (token !== this.#logToken) return;
+      this.#log = {
+        name,
+        content: typeof result?.log === "string" ? result.log : "",
+        status: result?.status,
+      };
     } catch (error) {
+      if (token !== this.#logToken) return;
       this.#log = { name, error: message(error) };
     }
     this.#render();
   }
 
+  #logKey() {
+    const workspace = this.#context?.workspace?.id;
+    return typeof workspace === "string" ? `jobs.log:${workspace}` : undefined;
+  }
+
+  #storedLog() {
+    const key = this.#logKey();
+    if (key === undefined) return undefined;
+    try {
+      return sessionStorage.getItem(key) ?? undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  #storeLog(name) {
+    const key = this.#logKey();
+    if (key === undefined) return;
+    try {
+      if (name === undefined) sessionStorage.removeItem(key);
+      else sessionStorage.setItem(key, name);
+    } catch {
+      // A browser that blocks session storage still gets the in-memory panel.
+    }
+  }
+
   #render() {
+    const previous = this.#logPre;
+    const atBottom = previous === undefined
+      || previous.scrollHeight - previous.scrollTop - previous.clientHeight < 24;
+    const offset = previous?.scrollTop ?? 0;
+    this.#logPre = undefined;
+
     const view = element("div", { class: "jobs" });
     view.append(element("div", { class: "toolbar" },
       element("div", {},
@@ -214,6 +282,10 @@ class JobsPanel extends HTMLElement {
     }
     if (this.#log !== undefined) this.#renderLog(view);
     this.#root.replaceChildren(this.#style, view);
+    if (this.#logPre !== undefined) {
+      this.#logPre.scrollTop = this.#forceLogBottom || atBottom ? this.#logPre.scrollHeight : offset;
+      this.#forceLogBottom = false;
+    }
   }
 
   #renderData(view) {
@@ -246,7 +318,10 @@ class JobsPanel extends HTMLElement {
   #runningCard(job) {
     const busy = this.#busy.has(job.name);
     return element("div", { class: "card" },
-      element("h4", { text: job.name }),
+      element("div", { class: "row" },
+        element("h4", { text: job.name }),
+        statusIcon(job),
+      ),
       element("div", { class: "muted", text: job.schedule === "" ? "Manual runs" : job.schedule }),
       element("div", { class: "muted", text: `Started ${formatTimestamp(job.startedAt)}` }),
       element("div", { class: "muted", text: `Running for ${formatElapsed(job.startedAt)}` }),
@@ -268,7 +343,12 @@ class JobsPanel extends HTMLElement {
         element("td", { text: job.name }),
         ...(withSchedule ? [element("td", { text: job.schedule })] : []),
         ...(withSchedule ? [element("td", { text: job.enabled ? (job.nextAt ? formatTimestamp(job.nextAt) : "unknown") : "disabled" })] : []),
-        element("td", { text: statusText(job) }),
+        element("td", {},
+          element("div", { class: "row" },
+            statusIcon(job),
+            element("span", { text: statusText(job) }),
+          ),
+        ),
         element("td", {},
           element("div", { class: "row" },
             button("Run", () => void this.#run(job.name), {
@@ -294,14 +374,55 @@ class JobsPanel extends HTMLElement {
     view.append(element("section", {},
       element("div", { class: "toolbar" },
         element("h3", { text: `Log: ${log.name}` }),
-        button("Hide", () => { this.#log = undefined; this.#render(); }, { className: "ui-button" }),
+        button("Hide", () => {
+          this.#logToken += 1;
+          this.#log = undefined;
+          this.#logPre = undefined;
+          this.#forceLogBottom = false;
+          this.#storeLog(undefined);
+          this.#render();
+        }, { className: "ui-button" }),
       ),
       log.loading === true
         ? element("p", { class: "muted", text: "Loading log…" })
         : log.error !== undefined
           ? element("p", { class: "error", text: log.error })
-          : element("pre", { text: log.content === "" ? "(no output)" : log.content }),
+          : this.#logPre = element("pre", { text: log.content === "" ? "(no output)" : log.content }),
     ));
+  }
+}
+
+function statusIcon(job) {
+  const known = ["passed", "failed", "timed_out", "interrupted", "start_failed", "never"];
+  const status = job.running ? "running" : (known.includes(job.status) ? job.status : "never");
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("class", `status-icon status-${status}`);
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("focusable", "false");
+  for (const path of iconPaths(status)) {
+    const node = document.createElementNS(SVG_NS, "path");
+    node.setAttribute("d", path);
+    if (status === "running") node.setAttribute("class", "spin");
+    svg.append(node);
+  }
+  return svg;
+}
+
+function iconPaths(status) {
+  switch (status) {
+    case "passed":
+      return ["M20 6 9 17l-5-5"];
+    case "failed":
+    case "timed_out":
+    case "start_failed":
+      return ["M18 6 6 18", "M6 6l12 12"];
+    case "interrupted":
+      return ["M9 6v12", "M15 6v12"];
+    case "running":
+      return ["M12 4a8 8 0 1 1-8 8"];
+    default:
+      return ["M5 12h14"];
   }
 }
 
