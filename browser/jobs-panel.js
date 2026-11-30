@@ -17,7 +17,7 @@ const style = `
   .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; }
   .card {
     display: flex; flex-direction: column; gap: 8px;
-    background: var(--pi-bg, color-mix(in srgb, currentColor 4%, transparent));
+    background: var(--pi-surface, color-mix(in srgb, currentColor 4%, transparent));
     border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
     border-radius: 8px; padding: 12px;
   }
@@ -25,7 +25,8 @@ const style = `
   table { width: 100%; border-collapse: collapse; font-size: .9rem; }
   th, td { padding: 6px 8px; text-align: left; vertical-align: top; border-bottom: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
   th { font-size: .8rem; font-weight: 600; opacity: .7; }
-  tbody tr { background: var(--pi-bg, color-mix(in srgb, currentColor 4%, transparent)); }
+  tbody tr { background: var(--pi-surface, color-mix(in srgb, currentColor 4%, transparent)); }
+  tbody tr:hover { background: var(--pi-surface-hover, var(--pi-surface)); }
   .notice { margin: 0; }
   .error { border: 1px solid color-mix(in srgb, var(--pi-danger, #c33) 45%, transparent); border-radius: 8px; padding: 10px 12px; }
   .error p { margin: 6px 0 0; }

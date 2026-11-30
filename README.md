@@ -100,9 +100,10 @@ Restart the session daemon after a settings change.
 
 The tab refreshes every two seconds while it is open and when the workspace's files change.
 
-Status, card and row colours use the PI WEB theme tokens, not hard-coded colours: `--pi-bg` for the job
-background, `--pi-success` and `--pi-danger` for the check and cross, `--pi-accent` for a running spinner and
-`--pi-muted` for a never-run dash. The tab follows the selected light, dark or paper theme.
+Status, card and row colours use the PI WEB theme tokens, not hard-coded colours: `--pi-surface` for the job
+background (a little lighter than the page's `--pi-bg`), `--pi-success` and `--pi-danger` for the check and
+cross, `--pi-accent` for a running spinner and `--pi-muted` for a never-run dash. The tab follows the selected
+light, dark or paper theme.
 
 The open log is remembered per workspace in session storage. After a page reload it reopens and scrolls to the
 bottom. A refresh keeps your scroll position unless you were already at the bottom.
