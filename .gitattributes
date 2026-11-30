@@ -1,0 +1,3 @@
+# The host serves these files by path, so the compiled output is committed; GitHub collapses it in reviews.
+browser/** linguist-generated=true
+server/** linguist-generated=true

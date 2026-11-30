@@ -1,8 +1,6 @@
 import { formatElapsed, formatTimestamp, groupJobs, isOverview, statusText } from "./view.js";
-
 const REFRESH_MS = 2000;
 const SVG_NS = "http://www.w3.org/2000/svg";
-
 const style = `
   :host { display: block; height: 100%; overflow: auto; }
   .jobs { display: flex; flex-direction: column; gap: 18px; padding: 16px; max-width: 1100px; }
@@ -39,422 +37,396 @@ const style = `
   .spin { animation: jobs-spin 1s linear infinite; transform-origin: 12px 12px; }
   @keyframes jobs-spin { to { transform: rotate(360deg); } }
 `;
-
 export function defineJobsPanel() {
-  if (customElements.get("jobs-panel") !== undefined) return;
-  customElements.define("jobs-panel", JobsPanel);
+    if (customElements.get("jobs-panel") !== undefined)
+        return;
+    customElements.define("jobs-panel", JobsPanel);
 }
-
 class JobsPanel extends HTMLElement {
-  #root = this.attachShadow({ mode: "closed" });
-  #style = document.createElement("style");
-  #integration;
-  #releaseStyles;
-  #context;
-  #timer;
-  #controller;
-  #sequence = 0;
-  #loading = true;
-  #data;
-  #error;
-  #notice;
-  #busy = new Set();
-  #log;
-  #logPre;
-  #logToken = 0;
-  #forceLogBottom = false;
-
-  constructor() {
-    super();
-    this.#style.textContent = style;
-  }
-
-  set stylesheetIntegration(value) {
-    this.#integration = value;
-    if (this.isConnected) this.#registerStyles();
-  }
-
-  get stylesheetIntegration() {
-    return this.#integration;
-  }
-
-  set context(value) {
-    const previous = this.#context;
-    this.#context = value;
-    if (previous?.workspace?.id !== value?.workspace?.id) {
-      this.#logToken += 1;
-      this.#log = undefined;
-      this.#logPre = undefined;
-      this.#forceLogBottom = false;
+    #root = this.attachShadow({ mode: "closed" });
+    #style = document.createElement("style");
+    #integration;
+    #releaseStyles;
+    #context;
+    #timer;
+    #controller;
+    #sequence = 0;
+    #loading = true;
+    #data;
+    #error;
+    #notice;
+    #busy = new Set();
+    #log;
+    #logPre;
+    #logToken = 0;
+    #forceLogBottom = false;
+    constructor() {
+        super();
+        this.#style.textContent = style;
     }
-    if (this.isConnected) this.#start();
-    else this.#render();
-  }
-
-  get context() {
-    return this.#context;
-  }
-
-  connectedCallback() {
-    this.#registerStyles();
-    this.#start();
-  }
-
-  disconnectedCallback() {
-    this.#stop();
-    this.#releaseStyles?.();
-    this.#releaseStyles = undefined;
-  }
-
-  #registerStyles() {
-    this.#releaseStyles?.();
-    this.#releaseStyles = this.#integration?.registerRoot(this.#root, { sharedUi: true });
-  }
-
-  #start() {
-    this.#stop();
-    void this.#reload();
-    const stored = this.#storedLog();
-    if (this.#log === undefined && stored !== undefined) void this.#showLog(stored);
-    this.#timer = setInterval(() => {
-      if (!document.hidden) void this.#reload(true);
-    }, REFRESH_MS);
-  }
-
-  #stop() {
-    if (this.#timer !== undefined) clearInterval(this.#timer);
-    this.#timer = undefined;
-    this.#controller?.abort();
-    this.#controller = undefined;
-  }
-
-  #peer() {
-    const peer = this.#context?.peer;
-    return peer !== null && typeof peer === "object" && typeof peer.request === "function" ? peer : undefined;
-  }
-
-  async #reload(silent = false) {
-    const peer = this.#peer();
-    if (peer === undefined) {
-      this.#loading = false;
-      this.#data = undefined;
-      this.#error = "The Jobs backend is unavailable. Enable the plugin and restart the session daemon.";
-      this.#render();
-      return;
+    set stylesheetIntegration(value) {
+        this.#integration = value;
+        if (this.isConnected)
+            this.#registerStyles();
     }
-    this.#controller?.abort();
-    const controller = new AbortController();
-    this.#controller = controller;
-    const sequence = ++this.#sequence;
-    if (!silent) {
-      this.#loading = true;
-      this.#error = undefined;
-      this.#render();
+    get stylesheetIntegration() {
+        return this.#integration;
     }
-    try {
-      const result = await peer.request("overview", {}, { signal: controller.signal });
-      if (sequence !== this.#sequence) return;
-      if (!isOverview(result)) throw new Error("The Jobs backend returned an invalid response");
-      this.#data = result;
-      this.#error = undefined;
-      this.#loading = false;
-    } catch (error) {
-      if (sequence !== this.#sequence || controller.signal.aborted) return;
-      this.#error = message(error);
-      this.#loading = false;
+    set context(value) {
+        const previous = this.#context;
+        this.#context = value;
+        if (previous?.workspace.id !== value?.workspace.id) {
+            this.#logToken += 1;
+            this.#log = undefined;
+            this.#logPre = undefined;
+            this.#forceLogBottom = false;
+        }
+        if (this.isConnected)
+            this.#start();
+        else
+            this.#render();
     }
-    this.#render();
-  }
-
-  async #run(name) {
-    const peer = this.#peer();
-    if (peer === undefined) return;
-    this.#busy.add(name);
-    this.#notice = undefined;
-    this.#render();
-    try {
-      const result = await peer.request("run", { name });
-      this.#notice = result?.finished === true ? `Ran ${name}.` : `Started ${name}.`;
-      if (this.isConnected) setTimeout(() => void this.#reload(true), 300);
-    } catch (error) {
-      this.#notice = message(error);
-    } finally {
-      this.#busy.delete(name);
-      this.#render();
+    get context() {
+        return this.#context;
     }
-  }
-
-  async #stopJob(name) {
-    const peer = this.#peer();
-    if (peer === undefined) return;
-    this.#busy.add(name);
-    this.#notice = undefined;
-    this.#render();
-    try {
-      const result = await peer.request("stop", { name });
-      this.#notice = result?.message || `Stopped ${name}.`;
-      if (this.isConnected) setTimeout(() => void this.#reload(true), 300);
-    } catch (error) {
-      this.#notice = message(error);
-    } finally {
-      this.#busy.delete(name);
-      this.#render();
+    connectedCallback() {
+        this.#registerStyles();
+        this.#start();
     }
-  }
-
-  async #showLog(name) {
-    const peer = this.#peer();
-    if (peer === undefined) return;
-    const token = ++this.#logToken;
-    this.#storeLog(name);
-    this.#forceLogBottom = true;
-    this.#log = { name, loading: true };
-    this.#render();
-    try {
-      const result = await peer.request("logs", { name });
-      if (token !== this.#logToken) return;
-      this.#log = {
-        name,
-        content: typeof result?.log === "string" ? result.log : "",
-        status: result?.status,
-      };
-    } catch (error) {
-      if (token !== this.#logToken) return;
-      this.#log = { name, error: message(error) };
+    disconnectedCallback() {
+        this.#stop();
+        this.#releaseStyles?.();
+        this.#releaseStyles = undefined;
     }
-    this.#render();
-  }
-
-  #logKey() {
-    const workspace = this.#context?.workspace?.id;
-    return typeof workspace === "string" ? `jobs.log:${workspace}` : undefined;
-  }
-
-  #storedLog() {
-    const key = this.#logKey();
-    if (key === undefined) return undefined;
-    try {
-      return sessionStorage.getItem(key) ?? undefined;
-    } catch {
-      return undefined;
+    #registerStyles() {
+        this.#releaseStyles?.();
+        this.#releaseStyles = this.#integration?.registerRoot(this.#root, { sharedUi: true });
     }
-  }
-
-  #storeLog(name) {
-    const key = this.#logKey();
-    if (key === undefined) return;
-    try {
-      if (name === undefined) sessionStorage.removeItem(key);
-      else sessionStorage.setItem(key, name);
-    } catch {
-      // A browser that blocks session storage still gets the in-memory panel.
+    #start() {
+        this.#stop();
+        void this.#reload();
+        const stored = this.#storedLog();
+        if (this.#log === undefined && stored !== undefined)
+            void this.#showLog(stored);
+        this.#timer = setInterval(() => {
+            if (!document.hidden)
+                void this.#reload(true);
+        }, REFRESH_MS);
     }
-  }
-
-  #render() {
-    const previous = this.#logPre;
-    const atBottom = previous === undefined
-      || previous.scrollHeight - previous.scrollTop - previous.clientHeight < 24;
-    const offset = previous?.scrollTop ?? 0;
-    this.#logPre = undefined;
-
-    const view = element("div", { class: "jobs" });
-    view.append(element("div", { class: "toolbar" },
-      element("div", {},
-        element("h2", { text: "Jobs" }),
-        element("div", { class: "muted", text: this.#data?.config.path ?? this.#context?.workspace?.label ?? "" }),
-      ),
-      button("Refresh", () => void this.#reload(), { className: "ui-button" }),
-    ));
-    if (this.#notice !== undefined) {
-      view.append(element("p", { class: "notice", role: "status", text: this.#notice }));
+    #stop() {
+        if (this.#timer !== undefined)
+            clearInterval(this.#timer);
+        this.#timer = undefined;
+        this.#controller?.abort();
+        this.#controller = undefined;
     }
-    if (this.#error !== undefined) {
-      view.append(element("div", { class: "error", role: "alert" },
-        element("strong", { text: "Could not load jobs" }),
-        element("p", { text: this.#error }),
-      ));
+    #peer() {
+        const peer = this.#context?.peer;
+        if (peer === undefined || peer.request === undefined)
+            return undefined;
+        return peer;
     }
-    if (this.#loading && this.#data === undefined) {
-      view.append(element("p", { class: "muted", text: "Loading jobs…" }));
-    } else if (this.#data !== undefined) {
-      this.#renderData(view);
+    async #reload(silent = false) {
+        const peer = this.#peer();
+        if (peer === undefined) {
+            this.#loading = false;
+            this.#data = undefined;
+            this.#error = "The Jobs backend is unavailable. Enable the plugin and restart the session daemon.";
+            this.#render();
+            return;
+        }
+        this.#controller?.abort();
+        const controller = new AbortController();
+        this.#controller = controller;
+        const sequence = ++this.#sequence;
+        if (!silent) {
+            this.#loading = true;
+            this.#error = undefined;
+            this.#render();
+        }
+        try {
+            const result = await peer.request("overview", {}, { signal: controller.signal });
+            if (sequence !== this.#sequence)
+                return;
+            if (!isOverview(result))
+                throw new Error("The Jobs backend returned an invalid response");
+            this.#data = result;
+            this.#error = undefined;
+            this.#loading = false;
+        }
+        catch (error) {
+            if (sequence !== this.#sequence || controller.signal.aborted)
+                return;
+            this.#error = message(error);
+            this.#loading = false;
+        }
+        this.#render();
     }
-    if (this.#log !== undefined) this.#renderLog(view);
-    this.#root.replaceChildren(this.#style, view);
-    if (this.#logPre !== undefined) {
-      this.#logPre.scrollTop = this.#forceLogBottom || atBottom ? this.#logPre.scrollHeight : offset;
-      this.#forceLogBottom = false;
+    async #run(name) {
+        const peer = this.#peer();
+        if (peer === undefined)
+            return;
+        this.#busy.add(name);
+        this.#notice = undefined;
+        this.#render();
+        try {
+            const result = objectOf(await peer.request("run", { name }));
+            this.#notice = result?.["finished"] === true ? `Ran ${name}.` : `Started ${name}.`;
+            if (this.isConnected)
+                setTimeout(() => void this.#reload(true), 300);
+        }
+        catch (error) {
+            this.#notice = message(error);
+        }
+        finally {
+            this.#busy.delete(name);
+            this.#render();
+        }
     }
-  }
-
-  #renderData(view) {
-    if (!this.#data.config.exists) {
-      view.append(element("p", { class: "empty", text: "No jobs.toml in this workspace." }),
-        element("p", { class: "muted", text: `Expected at ${this.#data.config.path}.` }));
-      return;
+    async #stopJob(name) {
+        const peer = this.#peer();
+        if (peer === undefined)
+            return;
+        this.#busy.add(name);
+        this.#notice = undefined;
+        this.#render();
+        try {
+            const result = objectOf(await peer.request("stop", { name }));
+            this.#notice = textField(result, "message") ?? `Stopped ${name}.`;
+            if (this.isConnected)
+                setTimeout(() => void this.#reload(true), 300);
+        }
+        catch (error) {
+            this.#notice = message(error);
+        }
+        finally {
+            this.#busy.delete(name);
+            this.#render();
+        }
     }
-    const groups = groupJobs(this.#data.jobs);
-    view.append(element("section", {},
-      element("h3", { text: "Running now" }),
-      groups.running.length === 0
-        ? element("p", { class: "empty muted", text: "Nothing is running." })
-        : element("div", { class: "cards" }, ...groups.running.map((job) => this.#runningCard(job))),
-    ));
-    view.append(element("section", {},
-      element("h3", { text: "Scheduled" }),
-      groups.scheduled.length === 0
-        ? element("p", { class: "empty muted", text: "No scheduled jobs." })
-        : this.#jobTable(groups.scheduled, true),
-    ));
-    view.append(element("section", {},
-      element("h3", { text: "Manual" }),
-      groups.manual.length === 0
-        ? element("p", { class: "empty muted", text: "No manual jobs." })
-        : this.#jobTable(groups.manual, false),
-    ));
-  }
-
-  #runningCard(job) {
-    const busy = this.#busy.has(job.name);
-    return element("div", { class: "card" },
-      element("div", { class: "row" },
-        element("h4", { text: job.name }),
-        statusIcon(job),
-      ),
-      element("div", { class: "muted", text: job.schedule === "" ? "Manual runs" : job.schedule }),
-      element("div", { class: "muted", text: `Started ${formatTimestamp(job.startedAt)}` }),
-      element("div", { class: "muted", text: `Running for ${formatElapsed(job.startedAt)}` }),
-      element("div", { class: "row" },
-        button(busy ? "Stopping…" : "Stop", () => void this.#stopJob(job.name), {
-          className: "ui-button",
-          disabled: busy,
-          title: `Stop ${job.name}`,
-        }),
-        button("Log", () => void this.#showLog(job.name), { className: "ui-button", title: `Show the log of ${job.name}` }),
-      ),
-    );
-  }
-
-  #jobTable(jobs, withSchedule) {
-    const rows = jobs.map((job) => {
-      const busy = this.#busy.has(job.name);
-      const cells = [
-        element("td", { text: job.name }),
-        ...(withSchedule ? [element("td", { text: job.schedule })] : []),
-        ...(withSchedule ? [element("td", { text: job.enabled ? (job.nextAt ? formatTimestamp(job.nextAt) : "unknown") : "disabled" })] : []),
-        element("td", {},
-          element("div", { class: "row" },
-            statusIcon(job),
-            element("span", { text: statusText(job) }),
-          ),
-        ),
-        element("td", {},
-          element("div", { class: "row" },
-            button("Run", () => void this.#run(job.name), {
-              className: "ui-button",
-              disabled: busy,
-              title: `Run ${job.name}`,
-            }),
-            button("Log", () => void this.#showLog(job.name), { className: "ui-button", title: `Show the log of ${job.name}` }),
-          ),
-        ),
-      ];
-      return element("tr", {}, ...cells);
-    });
-    const headers = ["Job", ...(withSchedule ? ["Schedule", "Next"] : []), "Last", "Actions"];
-    return element("table", {},
-      element("thead", {}, element("tr", {}, ...headers.map((text) => element("th", { text })))),
-      element("tbody", {}, ...rows),
-    );
-  }
-
-  #renderLog(view) {
-    const log = this.#log;
-    view.append(element("section", {},
-      element("div", { class: "toolbar" },
-        element("h3", { text: `Log: ${log.name}` }),
-        button("Hide", () => {
-          this.#logToken += 1;
-          this.#log = undefined;
-          this.#logPre = undefined;
-          this.#forceLogBottom = false;
-          this.#storeLog(undefined);
-          this.#render();
-        }, { className: "ui-button" }),
-      ),
-      log.loading === true
-        ? element("p", { class: "muted", text: "Loading log…" })
-        : log.error !== undefined
-          ? element("p", { class: "error", text: log.error })
-          : this.#logPre = element("pre", { text: log.content === "" ? "(no output)" : log.content }),
-    ));
-  }
+    async #showLog(name) {
+        const peer = this.#peer();
+        if (peer === undefined)
+            return;
+        const token = ++this.#logToken;
+        this.#storeLog(name);
+        this.#forceLogBottom = true;
+        this.#log = { name, loading: true };
+        this.#render();
+        try {
+            const result = objectOf(await peer.request("logs", { name }));
+            if (token !== this.#logToken)
+                return;
+            this.#log = { name, content: textField(result, "log") ?? "", status: textField(result, "status") };
+        }
+        catch (error) {
+            if (token !== this.#logToken)
+                return;
+            this.#log = { name, error: message(error) };
+        }
+        this.#render();
+    }
+    #logKey() {
+        const workspace = this.#context?.workspace.id;
+        return workspace !== undefined ? `jobs.log:${workspace}` : undefined;
+    }
+    #storedLog() {
+        const key = this.#logKey();
+        if (key === undefined)
+            return undefined;
+        try {
+            return sessionStorage.getItem(key) ?? undefined;
+        }
+        catch {
+            return undefined;
+        }
+    }
+    #storeLog(name) {
+        const key = this.#logKey();
+        if (key === undefined)
+            return;
+        try {
+            if (name === undefined)
+                sessionStorage.removeItem(key);
+            else
+                sessionStorage.setItem(key, name);
+        }
+        catch {
+            // A browser that blocks session storage still gets the in-memory panel.
+        }
+    }
+    #render() {
+        const previous = this.#logPre;
+        const atBottom = previous === undefined
+            || previous.scrollHeight - previous.scrollTop - previous.clientHeight < 24;
+        const offset = previous?.scrollTop ?? 0;
+        const view = element("div", { class: "jobs" });
+        view.append(element("div", { class: "toolbar" }, element("div", {}, element("h2", { text: "Jobs" }), element("div", { class: "muted", text: this.#data?.config.path ?? this.#context?.workspace.label ?? "" })), button("Refresh", () => void this.#reload(), { className: "ui-button" })));
+        if (this.#notice !== undefined) {
+            view.append(element("p", { class: "notice", role: "status", text: this.#notice }));
+        }
+        if (this.#error !== undefined) {
+            view.append(element("div", { class: "error", role: "alert" }, element("strong", { text: "Could not load jobs" }), element("p", { text: this.#error })));
+        }
+        if (this.#loading && this.#data === undefined) {
+            view.append(element("p", { class: "muted", text: "Loading jobs…" }));
+        }
+        else if (this.#data !== undefined) {
+            this.#renderData(view, this.#data);
+        }
+        let logPre;
+        if (this.#log !== undefined)
+            logPre = this.#renderLog(view, this.#log);
+        this.#logPre = logPre;
+        this.#root.replaceChildren(this.#style, view);
+        if (logPre !== undefined) {
+            logPre.scrollTop = this.#forceLogBottom || atBottom ? logPre.scrollHeight : offset;
+            this.#forceLogBottom = false;
+        }
+    }
+    #renderData(view, data) {
+        if (!data.config.exists) {
+            view.append(element("p", { class: "empty", text: "No jobs.toml in this workspace." }), element("p", { class: "muted", text: `Expected at ${data.config.path}.` }));
+            return;
+        }
+        const groups = groupJobs(data.jobs);
+        view.append(element("section", {}, element("h3", { text: "Running now" }), groups.running.length === 0
+            ? element("p", { class: "empty muted", text: "Nothing is running." })
+            : element("div", { class: "cards" }, ...groups.running.map((job) => this.#runningCard(job)))));
+        view.append(element("section", {}, element("h3", { text: "Scheduled" }), groups.scheduled.length === 0
+            ? element("p", { class: "empty muted", text: "No scheduled jobs." })
+            : this.#jobTable(groups.scheduled, true)));
+        view.append(element("section", {}, element("h3", { text: "Manual" }), groups.manual.length === 0
+            ? element("p", { class: "empty muted", text: "No manual jobs." })
+            : this.#jobTable(groups.manual, false)));
+    }
+    #runningCard(job) {
+        const busy = this.#busy.has(job.name);
+        return element("div", { class: "card" }, element("div", { class: "row" }, element("h4", { text: job.name }), statusIcon(job)), element("div", { class: "muted", text: job.schedule === "" ? "Manual runs" : job.schedule }), element("div", { class: "muted", text: `Started ${formatTimestamp(job.startedAt)}` }), element("div", { class: "muted", text: `Running for ${formatElapsed(job.startedAt)}` }), element("div", { class: "row" }, button(busy ? "Stopping…" : "Stop", () => void this.#stopJob(job.name), {
+            className: "ui-button",
+            disabled: busy,
+            title: `Stop ${job.name}`,
+        }), button("Log", () => void this.#showLog(job.name), { className: "ui-button", title: `Show the log of ${job.name}` })));
+    }
+    #jobTable(jobs, withSchedule) {
+        const rows = jobs.map((job) => {
+            const busy = this.#busy.has(job.name);
+            const cells = [
+                element("td", { text: job.name }),
+                ...(withSchedule ? [element("td", { text: job.schedule })] : []),
+                ...(withSchedule ? [element("td", { text: job.enabled ? (job.nextAt ? formatTimestamp(job.nextAt) : "unknown") : "disabled" })] : []),
+                element("td", {}, element("div", { class: "row" }, statusIcon(job), element("span", { text: statusText(job) }))),
+                element("td", {}, element("div", { class: "row" }, button("Run", () => void this.#run(job.name), {
+                    className: "ui-button",
+                    disabled: busy,
+                    title: `Run ${job.name}`,
+                }), button("Log", () => void this.#showLog(job.name), { className: "ui-button", title: `Show the log of ${job.name}` }))),
+            ];
+            return element("tr", {}, ...cells);
+        });
+        const headers = ["Job", ...(withSchedule ? ["Schedule", "Next"] : []), "Last", "Actions"];
+        return element("table", {}, element("thead", {}, element("tr", {}, ...headers.map((text) => element("th", { text })))), element("tbody", {}, ...rows));
+    }
+    #renderLog(view, log) {
+        let body;
+        let pre;
+        if (log.loading === true) {
+            body = element("p", { class: "muted", text: "Loading log…" });
+        }
+        else if (log.error !== undefined) {
+            body = element("p", { class: "error", text: log.error });
+        }
+        else {
+            pre = element("pre", { text: log.content === "" ? "(no output)" : log.content ?? "" });
+            body = pre;
+        }
+        view.append(element("section", {}, element("div", { class: "toolbar" }, element("h3", { text: `Log: ${log.name}` }), button("Hide", () => {
+            this.#logToken += 1;
+            this.#log = undefined;
+            this.#logPre = undefined;
+            this.#forceLogBottom = false;
+            this.#storeLog(undefined);
+            this.#render();
+        }, { className: "ui-button" })), body));
+        return pre;
+    }
 }
-
 function statusIcon(job) {
-  const known = ["passed", "failed", "timed_out", "interrupted", "start_failed", "never"];
-  const status = job.running ? "running" : (known.includes(job.status) ? job.status : "never");
-  const svg = document.createElementNS(SVG_NS, "svg");
-  svg.setAttribute("class", `status-icon status-${status}`);
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("aria-hidden", "true");
-  svg.setAttribute("focusable", "false");
-  for (const path of iconPaths(status)) {
-    const node = document.createElementNS(SVG_NS, "path");
-    node.setAttribute("d", path);
-    if (status === "running") node.setAttribute("class", "spin");
-    svg.append(node);
-  }
-  return svg;
+    const known = ["passed", "failed", "timed_out", "interrupted", "start_failed", "never"];
+    const status = job.running ? "running" : (known.includes(job.status) ? job.status : "never");
+    const svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("class", `status-icon status-${status}`);
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("focusable", "false");
+    for (const path of iconPaths(status)) {
+        const node = document.createElementNS(SVG_NS, "path");
+        node.setAttribute("d", path);
+        if (status === "running")
+            node.setAttribute("class", "spin");
+        svg.append(node);
+    }
+    return svg;
 }
-
 function iconPaths(status) {
-  switch (status) {
-    case "passed":
-      return ["M20 6 9 17l-5-5"];
-    case "failed":
-    case "timed_out":
-    case "start_failed":
-      return ["M18 6 6 18", "M6 6l12 12"];
-    case "interrupted":
-      return ["M9 6v12", "M15 6v12"];
-    case "running":
-      return ["M12 4a8 8 0 1 1-8 8"];
-    default:
-      return ["M5 12h14"];
-  }
+    switch (status) {
+        case "passed":
+            return ["M20 6 9 17l-5-5"];
+        case "failed":
+        case "timed_out":
+        case "start_failed":
+            return ["M18 6 6 18", "M6 6l12 12"];
+        case "interrupted":
+            return ["M9 6v12", "M15 6v12"];
+        case "running":
+            return ["M12 4a8 8 0 1 1-8 8"];
+        default:
+            return ["M5 12h14"];
+    }
 }
-
-function element(tag, props, ...children) {
-  const node = document.createElement(tag);
-  for (const [key, value] of Object.entries(props ?? {})) {
-    if (key === "text") node.textContent = value;
-    else if (key === "className") node.className = value;
-    else if (key.startsWith("on") && typeof value === "function") {
-      node.addEventListener(key.slice(2).toLowerCase(), value);
-    } else if (value === true) node.setAttribute(key, "");
-    else if (value !== false && value !== undefined && value !== null) node.setAttribute(key, String(value));
-  }
-  for (const child of children.flat()) {
-    if (child === undefined || child === null) continue;
-    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
-  }
-  return node;
+function element(tag, props = {}, ...children) {
+    const node = document.createElement(tag);
+    for (const [key, value] of Object.entries(props)) {
+        if (key === "text")
+            node.textContent = typeof value === "string" ? value : String(value ?? "");
+        else if (key === "className")
+            node.className = typeof value === "string" ? value : "";
+        else if (key.startsWith("on") && typeof value === "function") {
+            node.addEventListener(key.slice(2).toLowerCase(), value);
+        }
+        else if (value === true)
+            node.setAttribute(key, "");
+        else if (value !== false && value !== undefined && value !== null)
+            node.setAttribute(key, String(value));
+    }
+    for (const child of children) {
+        if (child === undefined || child === null)
+            continue;
+        node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+    }
+    return node;
 }
-
-function button(label, onClick, { className, disabled, title } = {}) {
-  return element("button", {
-    type: "button",
-    class: className ?? "",
-    disabled,
-    title,
-    text: label,
-    onclick: onClick,
-  });
+function button(label, onClick, options = {}) {
+    return element("button", {
+        type: "button",
+        class: options.className ?? "",
+        disabled: options.disabled,
+        title: options.title,
+        text: label,
+        onclick: onClick,
+    });
 }
-
+function objectOf(value) {
+    if (typeof value !== "object" || value === null || Array.isArray(value))
+        return undefined;
+    return value;
+}
+function textField(value, key) {
+    const field = value?.[key];
+    return typeof field === "string" ? field : undefined;
+}
 function message(error) {
-  if (error instanceof Error && error.message !== "") return error.message;
-  return String(error);
+    if (error instanceof Error && error.message !== "")
+        return error.message;
+    return String(error);
 }

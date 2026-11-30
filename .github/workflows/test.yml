@@ -18,4 +18,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run check
       - run: npm test
+      # The package ships the compiled output, so a source edit that was never built must not pass.
+      - name: Check the committed build matches src
+        run: |
+          if [ -n "$(git status --porcelain -- browser/ server/)" ]; then
+            git status --short -- browser/ server/
+            echo "::error::browser/ or server/ does not match src/; run npm run build and commit the result"
+            exit 1
+          fi

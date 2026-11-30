@@ -1,5 +1,7 @@
 # Jobs
 
+[![npm version](https://img.shields.io/npm/v/pi-web-jobs)](https://www.npmjs.com/package/pi-web-jobs)
+
 A PI WEB tab that shows the selected workspace's `jobctl` jobs: what is scheduled, what ran last, and what is
 running now. **Run** starts a job, **Stop** ends a running job, and **Log** shows the tail of its output.
 
@@ -34,12 +36,22 @@ or delete runs. Scheduling stays with systemd and launchd.
 
 ## Install
 
-Until the package is on npm, install it from the repository:
+The package is [`pi-web-jobs`](https://www.npmjs.com/package/pi-web-jobs) on npm. It ships compiled
+JavaScript, so installing or updating it never needs a build.
+
+```bash
+pi install npm:pi-web-jobs
+systemctl --user restart pi-web-sessiond
+```
+
+Or open **Settings → Pi packages** in PI WEB, enter `npm:pi-web-jobs`, and install it there. Restarting the
+session daemon interrupts active sessions and terminals, so finish important work first.
+
+To follow `main` between releases, install the git source instead:
 
 ```bash
 pi install git:github.com/ivolejon/pi-web-jobs
-# When the daemon can restart:
-# systemctl --user restart pi-web-sessiond
+systemctl --user restart pi-web-sessiond
 ```
 
 For local development, link a clone instead:
@@ -51,15 +63,6 @@ ln -sfn "$(pwd)/pi-web-jobs" ~/.pi-web/plugins/jobs
 
 Then reload the browser and enable **Jobs** under **Settings → PI WEB plugins** if it is not enabled by
 default. On a machine where `PI_WEB_DATA_DIR` is set, link into `$PI_WEB_DATA_DIR/plugins` instead.
-
-Restarting the session daemon interrupts active sessions and terminals. Finish important work first.
-
-When the package is published on npm, the steps are:
-
-```bash
-pi install npm:pi-web-jobs
-systemctl --user restart pi-web-sessiond
-```
 
 ## Settings
 
@@ -129,13 +132,20 @@ Disabled jobs can still be run manually, as in jobctl.
 
 ## Development
 
+The source is TypeScript in `src/`. `src/browser/` compiles to `browser/` and `src/server/` compiles to
+`server/`, each with its own `tsconfig`, so the browser entry cannot reach Node globals and the server entry
+cannot reach the DOM.
+
 ```bash
-npm test
+npm install
+npm run build   # compile src/ into browser/ and server/
+npm run check   # type-check both runtimes without emitting
+npm test        # build, then run the node:test suite against the compiled output
 ```
 
 The tests use `node:test` and a fake `jobctl` binary. They cover the server's overview, run, stop and log
 requests, the missing binary and old-version paths, the response validation, and the view helpers. No third-party
-dependency is needed to run the plugin.
+dependency is needed at runtime.
 
 `test/panel.html` is a preview with sample data. Serve the repository and open it in a browser:
 
@@ -144,8 +154,14 @@ python3 -m http.server 8765
 # http://127.0.0.1:8765/test/panel.html
 ```
 
-The plugin has no build step. The browser entry is `browser/pi-web-plugin.js`; the server entry is
-`server/plugin.js`. The package is limited to those two directories, the README and the license.
+The compiled output is committed because the host serves those files by path. Run `npm run build` after editing
+`src/` and commit `browser/` and `server/` with the change. `prepack` rebuilds them, so `npm pack` and
+`npm publish` always ship what `src/` produced. The browser entry is `browser/pi-web-plugin.js`; the server
+entry is `server/plugin.js`. The package is limited to those two directories, the README and the license.
+
+Publishing runs from `.github/workflows/publish.yml` when a GitHub release is published. The release tag must
+match `package.json`, the committed build must match `src/`, and npm receives the packed tarball through
+trusted publishing or the repository's `NPM_TOKEN` secret.
 
 ## License
 
