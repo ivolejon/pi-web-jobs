@@ -9,6 +9,10 @@ permissions:
 
 jobs:
   test:
+    # A pull request runs on Linux only: it is the cheapest runner, and the suite is
+    # Node and TypeScript. macOS covers the launchd and path handling that only that
+    # platform reaches, and it runs on the push to main that merges the change.
+    if: github.event_name != 'pull_request' || matrix.os == 'ubuntu-latest'
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest]
