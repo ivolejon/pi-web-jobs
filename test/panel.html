@@ -50,14 +50,24 @@
     .ui-button:hover:not(:disabled) { background: var(--pi-surface-hover); color: var(--pi-text); }
     .ui-button:focus-visible { outline: 2px solid var(--pi-accent); outline-offset: -2px; }
     .ui-button:disabled { opacity: .5; cursor: not-allowed; }
+    .tabstrip { display: flex; gap: 2px; align-items: stretch; border-bottom: 1px solid var(--pi-border); font: 12px/20px ui-sans-serif, system-ui, sans-serif; }
+    .tabstrip > span { display: inline-flex; align-items: center; gap: 6px; padding: 8px 12px; color: var(--pi-muted); }
+    .tabstrip .selected { color: var(--pi-text); background: var(--pi-selection-bg, #eadff8); box-shadow: inset 0 -2px 0 var(--pi-accent); }
   </style>
 </head>
 <body>
+  <div class="tabstrip">
+    <span>Artifact</span>
+    <span class="tab selected">Jobs <jobs-activity id="activity"></jobs-activity></span>
+    <span class="tab">Info</span>
+  </div>
   <jobs-panel id="panel"></jobs-panel>
   <script type="module">
     import { defineJobsPanel } from "../browser/jobs-panel.js";
+    import { defineJobsActivity } from "../browser/jobs-activity.js";
 
     defineJobsPanel();
+    defineJobsActivity();
 
     const now = Date.now();
     const ago = (minutes) => new Date(now - minutes * 60_000).toISOString();
@@ -166,10 +176,17 @@
     // The log is remembered per workspace; this is what a reload restores.
     sessionStorage.setItem("jobs.log:w", "go-test");
 
-    document.getElementById("panel").context = {
+    const context = {
       workspace: { id: "w", projectId: "p", label: "example" },
       machine: { id: "local" },
       peer,
+    };
+    document.getElementById("panel").context = context;
+    document.getElementById("activity").context = context;
+
+    // The badge polls on its own; this lets a test stop and start a job.
+    window.setRunning = (running) => {
+      for (const job of jobs) job.running = running;
     };
   </script>
 </body>

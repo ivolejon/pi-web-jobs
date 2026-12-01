@@ -4,6 +4,7 @@ import type {
   StylesheetIntegrationCapabilityV1,
 } from "@jmfederico/pi-web/plugin-api";
 import { defineJobsPanel } from "./jobs-panel.js";
+import { defineJobsActivity } from "./jobs-activity.js";
 
 /**
  * The Jobs tab: the selected workspace's jobctl jobs, their schedules, the runs
@@ -43,6 +44,7 @@ const plugin: PiWebPluginV5 = {
   requires: [stylesheetIntegrationCapability],
   activate: ({ html, svg }) => {
     defineJobsPanel();
+    defineJobsActivity();
     return {
       start({ capabilities }) {
         try {
@@ -68,6 +70,7 @@ const plugin: PiWebPluginV5 = {
             `,
             order: 46,
             invalidationResources: ["workspace.files"],
+            badge: (context) => html`<jobs-activity .context=${context}></jobs-activity>`,
             render: (context) =>
               html`<jobs-panel .context=${context} .stylesheetIntegration=${stylesheetIntegration}></jobs-panel>`,
           },
