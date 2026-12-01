@@ -41,8 +41,15 @@ every file it read, so a job is never shown without saying where it came from. T
 
 - PI WEB with browser API v5 and server API v5, including the `stylesheet-integration` v1 capability. It was
   checked on PI WEB `1.202611.6`. An older host skips the tab instead of rendering it unstyled.
-- `jobctl` with the `stop`, `install`, and `uninstall` commands. Put it on the session daemon's `PATH` or set
-  `binary` below.
+- `jobctl` on the session daemon's `PATH`, or named through `binary` below. It must provide:
+  - `run`, `stop`, `install`, `uninstall` and `logs`, plus `list --json`
+  - `list --json` naming each job's config file in `config`, and a `--config` flag that may be repeated, so the
+    panel can read `jobs.toml` and `jobs.local.toml` together
+
+  Those two arrived in [`jobctl` commit `088b38d`](https://github.com/ivolejon/jobctl/commit/088b38d), and no
+  release tag exists yet. An older build reads one config file: the overview still lists jobs, but **Delete**
+  cannot tell which file defines a job and refuses, and a run of a job defined only in `jobs.toml` fails with
+  `unknown job`.
 - A `jobs.toml` in the selected workspace, and optionally a `jobs.local.toml` beside it.
 - A session-daemon restart after installation, because the plugin has a server entry. A browser reload alone is
   not enough.
