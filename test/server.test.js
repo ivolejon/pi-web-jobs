@@ -78,7 +78,7 @@ if (args[0] === "list") {
 
   await writeFile(join(bin, "systemctl"), `#!/usr/bin/env node
 const args = process.argv.slice(2);
-if (process.env.FAKE_SYSTEMCTL_FAIL) { process.stderr.write("Failed to connect to bus"); process.exit(1); }
+if (process.env.FAKE_SCHEDULER_FAIL) { process.stderr.write("Failed to connect to scheduler"); process.exit(1); }
 const activeText = Object.hasOwn(process.env, "FAKE_ACTIVE_SCHEDULES") ? process.env.FAKE_ACTIVE_SCHEDULES : "alpha";
 const active = new Set((activeText || "").split(",").filter(Boolean));
 for (const unit of args.filter((arg) => /^jobctl-[a-z0-9-]+\\.timer$/.test(arg))) {
@@ -87,6 +87,14 @@ for (const unit of args.filter((arg) => /^jobctl-[a-z0-9-]+\\.timer$/.test(arg))
   process.stdout.write("LoadState=" + (active.has(name) ? "loaded" : "not-found") + "\\n");
   process.stdout.write("ActiveState=" + (active.has(name) ? "active" : "inactive") + "\\n\\n");
 }
+`, { mode: 0o755 });
+
+  await writeFile(join(bin, "launchctl"), `#!/usr/bin/env node
+if (process.env.FAKE_SCHEDULER_FAIL) { process.stderr.write("Failed to connect to scheduler"); process.exit(1); }
+const activeText = Object.hasOwn(process.env, "FAKE_ACTIVE_SCHEDULES") ? process.env.FAKE_ACTIVE_SCHEDULES : "alpha";
+const active = (activeText || "").split(",").filter(Boolean);
+process.stdout.write("PID\\tStatus\\tLabel\\n");
+for (const name of active) process.stdout.write("-\\t0\\tcom.jobctl." + name + "\\n");
 `, { mode: 0o755 });
 
   const calls = join(root, "calls");
@@ -121,7 +129,7 @@ for (const unit of args.filter((arg) => /^jobctl-[a-z0-9-]+\\.timer$/.test(arg))
     set("FAKE_RUN_SLEEP", undefined),
     set("FAKE_OLD", old ? "1" : undefined),
     set("FAKE_ACTIVE_SCHEDULES", "alpha"),
-    set("FAKE_SYSTEMCTL_FAIL", undefined),
+    set("FAKE_SCHEDULER_FAIL", undefined),
     set("FAKE_SCHEDULE_CHANGE_FAIL", undefined),
     set("PATH", `${bin}:${process.env.PATH ?? ""}`),
     set("JOBCTL_STATE_DIR", undefined),
@@ -155,7 +163,7 @@ test("overview reports an inactive scheduler timer", async (t) => {
 
 test("overview keeps jobs available when scheduler state cannot be read", async (t) => {
   const s = await sandbox(t);
-  s.set("FAKE_SYSTEMCTL_FAIL", "1");
+  s.set("FAKE_SCHEDULER_FAIL", "1");
   const result = await s.request("overview");
   assert.equal(result.jobs[0].scheduleState, "unknown");
 });
