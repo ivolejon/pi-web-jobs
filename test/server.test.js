@@ -67,10 +67,34 @@ if (args[0] === "list") {
 } else if (args[0] === "stop") {
   if (process.env.FAKE_OLD) { process.stderr.write("unknown command \\"stop\\""); process.exit(2); }
   process.stderr.write("stopped job \\"" + args[1] + "\\" (interrupted)\\n");
+} else if (args[0] === "install" || args[0] === "uninstall") {
+  if (process.env.FAKE_SCHEDULE_CHANGE_FAIL) { process.stderr.write("scheduler refused the change"); process.exit(1); }
+  process.exit(0);
 } else {
   process.stderr.write("unknown command");
   process.exit(2);
 }
+`, { mode: 0o755 });
+
+  await writeFile(join(bin, "systemctl"), `#!/usr/bin/env node
+const args = process.argv.slice(2);
+if (process.env.FAKE_SCHEDULER_FAIL) { process.stderr.write("Failed to connect to scheduler"); process.exit(1); }
+const activeText = Object.hasOwn(process.env, "FAKE_ACTIVE_SCHEDULES") ? process.env.FAKE_ACTIVE_SCHEDULES : "alpha";
+const active = new Set((activeText || "").split(",").filter(Boolean));
+for (const unit of args.filter((arg) => /^jobctl-[a-z0-9-]+\\.timer$/.test(arg))) {
+  const name = unit.slice("jobctl-".length, -".timer".length);
+  process.stdout.write("Id=" + unit + "\\n");
+  process.stdout.write("LoadState=" + (active.has(name) ? "loaded" : "not-found") + "\\n");
+  process.stdout.write("ActiveState=" + (active.has(name) ? "active" : "inactive") + "\\n\\n");
+}
+`, { mode: 0o755 });
+
+  await writeFile(join(bin, "launchctl"), `#!/usr/bin/env node
+if (process.env.FAKE_SCHEDULER_FAIL) { process.stderr.write("Failed to connect to scheduler"); process.exit(1); }
+const activeText = Object.hasOwn(process.env, "FAKE_ACTIVE_SCHEDULES") ? process.env.FAKE_ACTIVE_SCHEDULES : "alpha";
+const active = (activeText || "").split(",").filter(Boolean);
+process.stdout.write("PID\\tStatus\\tLabel\\n");
+for (const name of active) process.stdout.write("-\\t0\\tcom.jobctl." + name + "\\n");
 `, { mode: 0o755 });
 
   const calls = join(root, "calls");
@@ -104,6 +128,10 @@ if (args[0] === "list") {
     set("FAKE_RUN_FAIL", undefined),
     set("FAKE_RUN_SLEEP", undefined),
     set("FAKE_OLD", old ? "1" : undefined),
+    set("FAKE_ACTIVE_SCHEDULES", "alpha"),
+    set("FAKE_SCHEDULER_FAIL", undefined),
+    set("FAKE_SCHEDULE_CHANGE_FAIL", undefined),
+    set("PATH", `${bin}:${process.env.PATH ?? ""}`),
     set("JOBCTL_STATE_DIR", undefined),
     set("JOBCTL_BIN", undefined),
   ];
@@ -118,11 +146,26 @@ test("overview merges jobctl jobs with the latest receipt", async (t) => {
   assert.equal(result.config.exists, true);
   assert.equal(result.jobs.length, 1);
   assert.equal(result.jobs[0].name, "alpha");
+  assert.equal(result.jobs[0].scheduleState, "active");
   assert.equal(result.jobs[0].running, true);
   assert.equal(result.jobs[0].status, "running");
   assert.equal(result.jobs[0].runId, RUN_ID);
   assert.equal(result.jobs[0].nextAt, "2026-01-03T02:00:00Z");
   assert.deepEqual(result.jobs[0].locks, ["alpha"]);
+});
+
+test("overview reports an inactive scheduler timer", async (t) => {
+  const s = await sandbox(t);
+  s.set("FAKE_ACTIVE_SCHEDULES", "");
+  const result = await s.request("overview");
+  assert.equal(result.jobs[0].scheduleState, "inactive");
+});
+
+test("overview keeps jobs available when scheduler state cannot be read", async (t) => {
+  const s = await sandbox(t);
+  s.set("FAKE_SCHEDULER_FAIL", "1");
+  const result = await s.request("overview");
+  assert.equal(result.jobs[0].scheduleState, "unknown");
 });
 
 test("a workspace without jobs.toml is an empty overview", async (t) => {
@@ -162,6 +205,37 @@ test("run returns a quick jobctl failure", async (t) => {
   const s = await sandbox(t);
   s.set("FAKE_RUN_FAIL", "1");
   await assert.rejects(s.request("run", { name: "alpha" }), /lock busy/);
+});
+
+test("activate installs a scheduled job", async (t) => {
+  const s = await sandbox(t);
+  const result = await s.request("activateSchedule", { name: "alpha" });
+  assert.equal(result.active, true);
+  const calls = await readFile(s.calls, "utf8");
+  assert.match(calls, /install alpha --config .*jobs\.toml --state-dir .*state/);
+});
+
+test("deactivate uninstalls a scheduled job", async (t) => {
+  const s = await sandbox(t);
+  const result = await s.request("deactivateSchedule", { name: "alpha" });
+  assert.equal(result.active, false);
+  const calls = await readFile(s.calls, "utf8");
+  assert.match(calls, /uninstall alpha --state-dir .*state/);
+});
+
+test("activate refuses manual and disabled jobs", async (t) => {
+  const s = await sandbox(t, { jobs: [
+    { ...JOBS[0], name: "manual", schedule: "", status: "never" },
+    { ...JOBS[0], name: "disabled", enabled: false, status: "never" },
+  ] });
+  await assert.rejects(s.request("activateSchedule", { name: "manual" }), /has no schedule/);
+  await assert.rejects(s.request("activateSchedule", { name: "disabled" }), /disabled in jobs\.toml/);
+});
+
+test("a scheduler change keeps the jobctl diagnostic", async (t) => {
+  const s = await sandbox(t);
+  s.set("FAKE_SCHEDULE_CHANGE_FAIL", "1");
+  await assert.rejects(s.request("activateSchedule", { name: "alpha" }), /scheduler refused the change/);
 });
 
 test("stop calls jobctl stop", async (t) => {

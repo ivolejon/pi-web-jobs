@@ -2,8 +2,9 @@
 
 [![npm version](https://img.shields.io/npm/v/pi-web-jobs)](https://www.npmjs.com/package/pi-web-jobs)
 
-A PI WEB tab that shows the selected workspace's `jobctl` jobs: what is scheduled, what ran last, and what is
-running now. **Run** starts a job, **Stop** ends a running job, and **Log** shows the tail of its output.
+A PI WEB tab that shows the selected workspace's `jobctl` jobs: which schedules are active, what ran last, and
+what is running now. **Activate** and **Deactivate** control a job's scheduler entry, **Run** starts a job,
+**Stop** ends a running job, and **Log** shows the tail of its output.
 
 ![The Jobs tab with sample data](https://raw.githubusercontent.com/ivolejon/pi-web-jobs/main/docs/images/jobs-tab.png)
 
@@ -16,20 +17,23 @@ button styles.*
 `jobctl` already keeps the schedule in the workspace's `jobs.toml` and the runs in its state directory. This
 tab puts the two beside each other:
 
-- **Scheduled** shows the jobs with a schedule, the next estimated run, and the last result.
+- **Scheduled** shows whether each scheduler entry is active, its next run when active, and its last result.
+- **Activate** installs and starts the scheduler entry through `jobctl install`.
+- **Deactivate** stops and removes the scheduler entry through `jobctl uninstall`.
 - **Running now** shows the jobs whose latest receipt says `running`, with how long they have been running.
 - **Run** and **Stop** go through `jobctl`, so a manual run takes the same locks, timeout, receipt and log as a
   scheduled one.
 - **Log** reads the latest run's `output.log` without leaving the tab.
 
-The tab is read-only about scheduling. It does not edit `jobs.toml`, install scheduler units, pause a schedule
-or delete runs. Scheduling stays with systemd and launchd.
+The tab does not edit `jobs.toml` or delete runs. Schedule definitions stay version-controlled in `jobs.toml`,
+while activation stays with systemd or launchd through `jobctl`.
 
 ## Requirements
 
 - PI WEB with browser API v5 and server API v5, including the `stylesheet-integration` v1 capability. It was
-  checked on PI WEB `1.202611.4`. An older host skips the tab instead of rendering it unstyled.
-- `jobctl` with the `stop` command. Put it on the session daemon's `PATH` or set `binary` below.
+  checked on PI WEB `1.202611.6`. An older host skips the tab instead of rendering it unstyled.
+- `jobctl` with the `stop`, `install`, and `uninstall` commands. Put it on the session daemon's `PATH` or set
+  `binary` below.
 - A `jobs.toml` in the selected workspace.
 - A session-daemon restart after installation, because the plugin has a server entry. A browser reload alone is
   not enough.
@@ -96,7 +100,9 @@ Restart the session daemon after a settings change.
 
 | Section | Source |
 | --- | --- |
-| Scheduled | `jobctl list --json` for the workspace's config; `Next` is jobctl's own estimate |
+| Scheduled jobs | `jobctl list --json` for the workspace's config |
+| Schedule state on Linux | The active state of `jobctl-<name>.timer` in the systemd user manager |
+| Schedule state on macOS | Whether `com.jobctl.<name>` is loaded in the user's launchd domain |
 | Running now | The newest receipt under `stateDir/runs/<job>/` whose `status` is `running` |
 | Last | The newest receipt for the job |
 | Log | The last 64 KiB of the newest run's `output.log` |
@@ -111,6 +117,11 @@ light, dark or paper theme.
 The open log is remembered per workspace in session storage. After a page reload it reopens and scrolls to the
 bottom. A refresh keeps your scroll position unless you were already at the bottom.
 
+**Activate** runs `jobctl install NAME` with the workspace's config and the configured state directory.
+**Deactivate** runs `jobctl uninstall NAME`. Both operations use jobctl's ownership checks and show its diagnostic
+if the scheduler refuses the change. A job disabled in `jobs.toml` cannot be activated, but an existing scheduler
+entry can still be deactivated.
+
 **Run** runs `jobctl run NAME --trigger manual`. A busy lock, an invalid config or an unknown job is shown in the
 tab; jobctl's own run receipt and log are the record.
 
@@ -123,12 +134,15 @@ Disabled jobs can still be run manually, as in jobctl.
 
 ## Limits
 
+- Schedule state is **Unknown** if the plugin cannot query the systemd user manager or the launchd user domain.
+  The plugin does not infer activation from the schedule text or from jobctl's next-run estimate.
+- `jobctl` scheduler names and state are machine-wide and keyed by job name. Use unique names across workspaces,
+  because an active scheduler entry with the same name is the entry that **Deactivate** removes.
 - The receipt is the source of "running". A runner killed with `SIGKILL` can leave a stale `running` receipt;
   **Stop** refuses when the recorded runner is gone or its pid was reused (it compares the process start time).
 - **Stop** needs a jobctl version with the `stop` command and a run that wrote its process record. Runs started
   by an older build cannot be stopped this way.
-- `jobctl` state is machine-wide and keyed by job name. Use unique job names across workspaces.
-- The tab does not change schedules, install units, or delete runs.
+- The tab does not change schedule definitions or delete runs.
 
 ## Development
 
@@ -143,9 +157,9 @@ npm run check   # type-check both runtimes without emitting
 npm test        # build, then run the node:test suite against the compiled output
 ```
 
-The tests use `node:test` and a fake `jobctl` binary. They cover the server's overview, run, stop and log
-requests, the missing binary and old-version paths, the response validation, and the view helpers. No third-party
-dependency is needed at runtime.
+The tests use `node:test` and fake `jobctl` and scheduler binaries. They cover schedule state and activation,
+the server's overview, run, stop and log requests, the missing binary and old-version paths, response validation,
+and the view helpers. No third-party runtime dependency is needed.
 
 `test/panel.html` is a preview with sample data. Serve the repository and open it in a browser:
 

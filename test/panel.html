@@ -45,6 +45,7 @@
       {
         name: "nightly-gate",
         schedule: "daily 02:00",
+        scheduleState: "active",
         enabled: true,
         locks: ["heavy"],
         status: "running",
@@ -57,6 +58,7 @@
       {
         name: "go-test",
         schedule: "every 30m",
+        scheduleState: "inactive",
         enabled: true,
         locks: ["go-test"],
         status: "passed",
@@ -69,6 +71,7 @@
       {
         name: "web-unit",
         schedule: "weekly mon,thu 03:00",
+        scheduleState: "inactive",
         enabled: false,
         locks: ["web-unit"],
         status: "failed",
@@ -81,6 +84,7 @@
       {
         name: "manual-smoke",
         schedule: "",
+        scheduleState: null,
         enabled: true,
         locks: ["manual-smoke"],
         status: "never",
@@ -119,6 +123,15 @@
             status: "passed",
             log,
           };
+        }
+        if (operation === "activateSchedule" || operation === "deactivateSchedule") {
+          const active = operation === "activateSchedule";
+          const job = jobs.find((entry) => entry.name === input.name);
+          if (job) {
+            job.scheduleState = active ? "active" : "inactive";
+            job.nextAt = active ? ahead(1) : null;
+          }
+          return { message: `${active ? "Activated" : "Deactivated"} the schedule for ${input.name}.` };
         }
         return { message: "ok" };
       },

@@ -6,9 +6,9 @@ export function groupJobs(jobs) {
     for (const job of jobs) {
         if (job.running)
             running.push(job);
-        else if (job.schedule !== "")
+        if (job.schedule !== "")
             scheduled.push(job);
-        else
+        else if (!job.running)
             manual.push(job);
     }
     const byName = (left, right) => left.name.localeCompare(right.name);
@@ -65,6 +65,14 @@ export function statusText(job) {
     }
     return job.status;
 }
+export function scheduleStateText(job) {
+    switch (job.scheduleState) {
+        case "active": return "Active";
+        case "inactive": return "Inactive";
+        case "unknown": return "Unknown";
+        default: return "-";
+    }
+}
 export function isOverview(value) {
     if (value === null || typeof value !== "object" || Array.isArray(value))
         return false;
@@ -84,7 +92,9 @@ function isJob(value) {
     if (value === null || typeof value !== "object" || Array.isArray(value))
         return false;
     const job = value;
+    const scheduleState = job["scheduleState"];
     return typeof job["name"] === "string"
         && typeof job["schedule"] === "string"
+        && (scheduleState === "active" || scheduleState === "inactive" || scheduleState === "unknown" || scheduleState === null)
         && typeof job["running"] === "boolean";
 }

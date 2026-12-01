@@ -7,6 +7,7 @@ const exec = promisify(execFile);
 const JOB_NAME = /^[a-z0-9-]+$/;
 const RUN_ID = /^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}$/;
 const LIST_TIMEOUT_MS = 10_000;
+const SCHEDULE_CHANGE_TIMEOUT_MS = 30_000;
 const RUN_PROBE_MS = 400;
 const MAX_LOG_BYTES = 64 * 1024;
 const plugin = {
@@ -28,6 +29,10 @@ const plugin = {
                                 return asJson(await runJob(scope.workspace.path, settings, input, signal));
                             case "stop":
                                 return asJson(await stopJob(settings, input));
+                            case "activateSchedule":
+                                return asJson(await changeSchedule(scope.workspace.path, settings, input, true, signal));
+                            case "deactivateSchedule":
+                                return asJson(await changeSchedule(scope.workspace.path, settings, input, false, signal));
                             case "logs":
                                 return asJson(await readLog(settings, input, signal));
                             default:
@@ -82,13 +87,16 @@ async function overview(workspacePath, settings, signal) {
         return { version: 1, config: { path: config, exists: false }, stateDir, jobs: [] };
     }
     const listed = await listJobs(config, stateDir, settings, signal);
+    const scheduleState = await scheduleStates(listed, signal);
     const jobs = await Promise.all(listed.map(async (job) => {
         const receipt = await latestReceipt(stateDir, job.name);
         const status = receipt?.status ?? stringOf(job["status"]) ?? "never";
         const locks = job["locks"];
+        const schedule = stringOf(job["schedule"]) ?? "";
         return {
             name: job.name,
-            schedule: stringOf(job["schedule"]) ?? "",
+            schedule,
+            scheduleState: schedule === "" ? null : scheduleState.get(job.name) ?? "unknown",
             enabled: job["enabled"] !== false,
             locks: Array.isArray(locks) ? locks.filter((lock) => typeof lock === "string") : [],
             status,
@@ -119,6 +127,67 @@ function isListedJob(value) {
     const record = recordOf(value);
     return record !== undefined && typeof record["name"] === "string";
 }
+async function scheduleStates(jobs, signal) {
+    const names = jobs
+        .filter((job) => (stringOf(job["schedule"]) ?? "") !== "")
+        .map((job) => job.name);
+    if (names.length === 0)
+        return new Map();
+    try {
+        if (process.platform === "linux")
+            return await systemdScheduleStates(names, signal);
+        if (process.platform === "darwin")
+            return await launchdScheduleStates(names, signal);
+    }
+    catch (error) {
+        if (signal?.aborted)
+            throw error;
+    }
+    return new Map(names.map((name) => [name, "unknown"]));
+}
+async function systemdScheduleStates(names, signal) {
+    const units = names.map((name) => `jobctl-${name}.timer`);
+    const result = await exec("systemctl", [
+        "--user", "show", ...units,
+        "--property=Id", "--property=LoadState", "--property=ActiveState", "--no-pager",
+    ], {
+        timeout: LIST_TIMEOUT_MS,
+        signal,
+        maxBuffer: 1 << 20,
+        env: process.env,
+        windowsHide: true,
+    });
+    const states = new Map(names.map((name) => [name, "inactive"]));
+    for (const block of String(result.stdout).split(/\r?\n\s*\r?\n/)) {
+        const fields = new Map();
+        for (const line of block.split(/\r?\n/)) {
+            const separator = line.indexOf("=");
+            if (separator > 0)
+                fields.set(line.slice(0, separator), line.slice(separator + 1));
+        }
+        const id = fields.get("Id");
+        const name = id?.match(/^jobctl-([a-z0-9-]+)\.timer$/)?.[1];
+        if (name === undefined || !states.has(name))
+            continue;
+        states.set(name, fields.get("LoadState") === "loaded" && fields.get("ActiveState") === "active"
+            ? "active"
+            : "inactive");
+    }
+    return states;
+}
+async function launchdScheduleStates(names, signal) {
+    const result = await exec("launchctl", ["list"], {
+        timeout: LIST_TIMEOUT_MS,
+        signal,
+        maxBuffer: 1 << 20,
+        env: process.env,
+        windowsHide: true,
+    });
+    const loaded = new Set(String(result.stdout).split(/\r?\n/)
+        .map((line) => line.trim().split(/\s+/).at(-1))
+        .filter((label) => label?.startsWith("com.jobctl.") === true));
+    return new Map(names.map((name) => [name, loaded.has(`com.jobctl.${name}`) ? "active" : "inactive"]));
+}
 async function runJob(workspacePath, settings, input, signal) {
     const name = jobName(input);
     const config = configPath(workspacePath, settings);
@@ -144,6 +213,32 @@ async function runJob(workspacePath, settings, input, signal) {
         throw new Error(stderr().trim() || `jobctl run exited with ${early.code ?? early.signal}`);
     }
     return { started: true, name, finished: true };
+}
+async function changeSchedule(workspacePath, settings, input, active, signal) {
+    const name = jobName(input);
+    const config = configPath(workspacePath, settings);
+    const stateDir = stateDirectory(settings);
+    if (!(await exists(config)))
+        throw new Error("jobs.toml was not found in this workspace");
+    const listed = await listJobs(config, stateDir, settings, signal);
+    const job = listed.find((candidate) => candidate.name === name);
+    if (job === undefined)
+        throw new Error(`Unknown job: ${name}`);
+    if ((stringOf(job["schedule"]) ?? "") === "")
+        throw new Error(`Job ${name} has no schedule`);
+    if (active && job["enabled"] === false) {
+        throw new Error(`Job ${name} is disabled in jobs.toml`);
+    }
+    const args = active
+        ? ["install", name, "--config", config, "--state-dir", stateDir]
+        : ["uninstall", name, "--state-dir", stateDir];
+    await jobctl(settings, args, signal, SCHEDULE_CHANGE_TIMEOUT_MS);
+    return {
+        changed: true,
+        name,
+        active,
+        message: active ? `Activated the schedule for ${name}.` : `Deactivated the schedule for ${name}.`,
+    };
 }
 async function stopJob(settings, input) {
     const name = jobName(input);

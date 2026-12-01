@@ -4,6 +4,7 @@
 export type Job = {
   name: string;
   schedule: string;
+  scheduleState: "active" | "inactive" | "unknown" | null;
   enabled: boolean;
   locks: string[];
   status: string;
@@ -33,8 +34,8 @@ export function groupJobs(jobs: readonly Job[]): JobGroups {
   const manual: Job[] = [];
   for (const job of jobs) {
     if (job.running) running.push(job);
-    else if (job.schedule !== "") scheduled.push(job);
-    else manual.push(job);
+    if (job.schedule !== "") scheduled.push(job);
+    else if (!job.running) manual.push(job);
   }
   const byName = (left: Job, right: Job): number => left.name.localeCompare(right.name);
   return {
@@ -85,6 +86,15 @@ export function statusText(job: Job): string {
   return job.status;
 }
 
+export function scheduleStateText(job: Job): string {
+  switch (job.scheduleState) {
+    case "active": return "Active";
+    case "inactive": return "Inactive";
+    case "unknown": return "Unknown";
+    default: return "-";
+  }
+}
+
 export function isOverview(value: unknown): value is Overview {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
   const candidate = value as Record<string, unknown>;
@@ -100,7 +110,9 @@ export function isOverview(value: unknown): value is Overview {
 function isJob(value: unknown): value is Job {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
   const job = value as Record<string, unknown>;
+  const scheduleState = job["scheduleState"];
   return typeof job["name"] === "string"
     && typeof job["schedule"] === "string"
+    && (scheduleState === "active" || scheduleState === "inactive" || scheduleState === "unknown" || scheduleState === null)
     && typeof job["running"] === "boolean";
 }
