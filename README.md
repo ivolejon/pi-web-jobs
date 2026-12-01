@@ -6,11 +6,11 @@ A PI WEB tab that shows the selected workspace's `jobctl` jobs: which schedules 
 what is running now. **Activate** and **Deactivate** control a job's scheduler entry, **Run** starts a job,
 **Stop** ends a running job, and **Log** shows the tail of its output.
 
-![The Jobs tab with sample data](https://raw.githubusercontent.com/ivolejon/pi-web-jobs/main/docs/images/jobs-tab.png)
+![The Jobs tab in PI WEB while a job runs](https://raw.githubusercontent.com/ivolejon/pi-web-jobs/main/docs/images/jobs-tab-live.png)
 
-*The tab with sample data. A running job, a passed job, a failed job and a never-run job, with the log restored
-at its bottom after a reload. The preview uses the paper palette; the host supplies the same tokens and its
-button styles.*
+*The real tab in PI WEB while `architecture-tests` runs: the pulsing dot beside the label, both config files it
+read, the running job, and a scheduled job with its next run. The host supplies the theme tokens and the button
+styles.*
 
 ## Why this tab
 
@@ -182,7 +182,8 @@ The tests use `node:test` and fake `jobctl` and scheduler binaries. They cover s
 the server's overview, run, stop and log requests, the missing binary and old-version paths, response validation,
 and the view helpers. No third-party runtime dependency is needed.
 
-`test/panel.html` is a preview with sample data. Serve the repository and open it in a browser:
+`test/panel.html` is a preview with sample data. It mirrors the host's button and badge rules, so a styling bug
+shows up there too. Serve the repository and open it in a browser:
 
 ```bash
 python3 -m http.server 8765
