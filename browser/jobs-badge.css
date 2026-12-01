@@ -1,0 +1,15 @@
+/*
+ * The host draws every tab badge as a teal pill, which suits a count and not a
+ * status light. This removes the pill for the Jobs badge only, leaving the
+ * activity dot beside the label. If a later host renames .tab-badge the rule
+ * stops applying and the pill returns; nothing else changes.
+ */
+.tab-badge:has(jobs-activity) {
+  min-width: 0;
+  margin-left: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  line-height: 0;
+  font-size: 0;
+}

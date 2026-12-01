@@ -52,13 +52,22 @@
     .ui-button:disabled { opacity: .5; cursor: not-allowed; }
     .tabstrip { display: flex; gap: 2px; align-items: stretch; border-bottom: 1px solid var(--pi-border); font: 12px/20px ui-sans-serif, system-ui, sans-serif; }
     .tabstrip > span { display: inline-flex; align-items: center; gap: 6px; padding: 8px 12px; color: var(--pi-muted); }
+    .tab-badge:has(jobs-activity) { min-width: 0; margin-left: 6px; padding: 0; border: 0; background: none; line-height: 0; font-size: 0; }
     .tabstrip .selected { color: var(--pi-text); background: var(--pi-selection-bg, #eadff8); box-shadow: inset 0 -2px 0 var(--pi-accent); }
+    /* The host's tab badge: a teal pill that any badge content sits inside. The
+       plugin's jobs-badge.css removes the pill for its own badge. */
+    .tab-badge {
+      flex: 0 0 auto; display: inline-block; min-width: 14px;
+      border: 1px solid var(--pi-success-border, #008c82); border-radius: 999px;
+      background: var(--pi-success-surface, #d7f0ec); color: var(--pi-success, #008c82);
+      padding: 0 5px; font-size: 11px; line-height: 16px; text-align: center;
+    }
   </style>
 </head>
 <body>
   <div class="tabstrip">
     <span>Artifact</span>
-    <span class="tab selected">Jobs <jobs-activity id="activity"></jobs-activity></span>
+    <span class="tab selected">Jobs <span class="tab-badge"><jobs-activity id="activity"></jobs-activity></span></span>
     <span class="tab">Info</span>
   </div>
   <jobs-panel id="panel"></jobs-panel>

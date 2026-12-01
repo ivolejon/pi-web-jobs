@@ -16,24 +16,25 @@ function requestPeer(context: WorkspacePanelContextV5 | undefined): RequestPeer 
   return peer as RequestPeer;
 }
 
-/**
- * A live marker in the Jobs tab strip: an animated spinner while any job runs,
- * nothing otherwise. It polls on its own, because the host re-renders a badge
- * only when it re-renders the tab strip, and a running job ends without one.
- *
- * A job that runs for an hour must not cost a request every second, so the
- * element polls every 1.5 s while something runs and every 5 s while idle.
- */
 const RUNNING_POLL_MS = 1500;
-const IDLE_POLL_MS = 5_000;
+const IDLE_POLL_MS = 5000;
 
+/**
+ * The running marker in the Jobs tab. It renders into the tab's badge, which the
+ * host wraps in a teal pill; `jobs-badge.css` removes that pill for this badge
+ * only, so the marker is a plain pulsing dot beside the label.
+ *
+ * The host renders a badge once per tab-strip render, so this element polls the
+ * overview itself: every 1.5 s while something runs, every 5 s while idle, and
+ * never while the page is hidden.
+ */
 const style = `
-  :host { display: inline-flex; align-items: center; }
+  :host { display: inline-flex; width: 10px; height: 10px; }
   :host([hidden]) { display: none; }
- svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; }
-  @media (prefers-reduced-motion: reduce) { svg { animation: none !important; } }
-  .spin { animation: jobs-activity-spin 1s linear infinite; transform-origin: 12px 12px; }
-  @keyframes jobs-activity-spin { to { transform: rotate(360deg); } }
+  .dot { display: block; width: 10px; height: 10px; border-radius: 50%; background: var(--pi-success, #008c82); }
+  .dot.live { animation: jobs-activity-pulse 1.4s ease-in-out infinite; }
+  @keyframes jobs-activity-pulse { 50% { opacity: .3; } }
+  @media (prefers-reduced-motion: reduce) { .dot.live { animation: none !important; } }
 `;
 
 export function defineJobsActivity(): void {
@@ -46,31 +47,21 @@ class JobsActivity extends HTMLElement {
   #context: WorkspacePanelContextV5 | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #controller: AbortController | undefined;
-  #running = false;
+  #running = 0;
   #stopped = false;
 
   constructor() {
     super();
     const sheet = document.createElement("style");
     sheet.textContent = style;
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("viewBox", "0 0 24 24");
-    svg.setAttribute("aria-hidden", "true");
-    svg.setAttribute("focusable", "false");
-    svg.setAttribute("class", "spin");
-    const arc = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    arc.setAttribute("d", "M12 4a8 8 0 1 1-8 8");
-    svg.append(arc);
-    this.#root.replaceChildren(sheet, svg);
+    const dot = document.createElement("span");
+    dot.className = "dot live";
+    this.#root.replaceChildren(sheet, dot);
     this.hidden = true;
     this.title = "";
   }
 
   set context(value: WorkspacePanelContextV5 | undefined) {
-    if (value?.workspace.id === this.#context?.workspace.id) {
-      this.#context = value;
-      return;
-    }
     this.#context = value;
     this.#restart();
   }
@@ -111,22 +102,22 @@ class JobsActivity extends HTMLElement {
       try {
         const result = await peer.request("overview", {}, { signal: controller.signal });
         if (!controller.signal.aborted && isOverview(result)) {
-          this.#setRunning(result.jobs.some((job) => job.running));
+          this.#setRunning(result.jobs.filter((job) => job.running).length);
         }
       } catch {
-        // A badge is a hint, never a claim: an unreadable overview hides it.
-        if (!controller.signal.aborted) this.#setRunning(false);
+        // An indicator is a hint, never a claim: an unreadable overview hides it.
+        if (!controller.signal.aborted) this.#setRunning(0);
       }
     }
     if (this.#stopped) return;
-    this.#timer = setTimeout(() => void this.#poll(), this.#running ? RUNNING_POLL_MS : IDLE_POLL_MS);
+    this.#timer = setTimeout(() => void this.#poll(), this.#running > 0 ? RUNNING_POLL_MS : IDLE_POLL_MS);
   }
 
-  #setRunning(running: boolean): void {
+  #setRunning(running: number): void {
     if (running === this.#running) return;
     this.#running = running;
-    this.hidden = !running;
-    const label = running ? "A job is running" : "";
+    this.hidden = running === 0;
+    const label = running === 0 ? "" : running === 1 ? "1 job is running" : `${running} jobs are running`;
     this.title = label;
     this.setAttribute("aria-label", label);
   }

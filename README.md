@@ -24,8 +24,7 @@ tab puts the two beside each other:
 - **Run** and **Stop** go through `jobctl`, so a manual run takes the same locks, timeout, receipt and log as a
   scheduled one.
 - **Log** reads the latest run's `output.log` without leaving the tab.
-- The **Jobs** tab carries an animated spinner while anything runs, so a long job is visible without opening
-  the panel.
+- The **Jobs** tab carries a pulsing dot while jobs run, so a long job is visible without opening the panel.
 
 **Delete** removes a job for good: its definition from the config file that holds it, its scheduler unit, and
 its run history. The browser's own confirm dialog asks once before anything happens, because the definition is a
@@ -117,12 +116,17 @@ Restart the session daemon after a settings change.
 | Running now | The newest receipt under `stateDir/runs/<job>/` whose `status` is `running` |
 | Last | The newest receipt for the job |
 | Log | The last 64 KiB of the newest run's `output.log` |
-| Tab badge | A spinner while any job's latest receipt is `running`; it polls every 1.5 s while running and every 5 s while idle, and stops when the tab strip unmounts |
+| Tab badge | A pulsing dot while any job's latest receipt is `running`; it polls every 1.5 s while running and every 5 s while idle, and stops when the tab strip unmounts |
 | Delete | `jobctl list --json` names the file; the table is removed, `jobctl uninstall` drops the unit, and `runs/<job>/` is removed |
 
 The tab refreshes every two seconds while it is open and when the workspace's files change. The tab-strip
 badge runs its own small timer, because the host redraws a badge only when it redraws the strip and a job
-finishes without that.
+finishes without that. The badge is a hint, never a claim: an unreadable overview hides it.
+
+The host draws every badge as a teal pill, which suits a count rather than a status light. `jobs-badge.css`
+removes that pill for the Jobs badge only, through `.tab-badge:has(jobs-activity)`, so the marker is a plain dot
+beside the label. If a later host renames the class the rule stops applying and the pill returns; nothing else
+depends on it.
 
 Status, card and row colours use the PI WEB theme tokens, not hard-coded colours: `--pi-surface` for the job
 background (a little lighter than the page's `--pi-bg`), `--pi-success` and `--pi-danger` for the check and
