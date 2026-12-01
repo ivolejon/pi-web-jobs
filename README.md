@@ -46,6 +46,10 @@ every file it read, so a job is never shown without saying where it came from. T
 - A `jobs.toml` in the selected workspace, and optionally a `jobs.local.toml` beside it.
 - A session-daemon restart after installation, because the plugin has a server entry. A browser reload alone is
   not enough.
+- A session-daemon restart after **every** update as well, including a documentation-only one. The host serves a
+  plugin's browser files from the revision the daemon has activated, and a package whose files changed advertises
+  a revision the running daemon cannot serve: a page reload then loses the tab until the daemon restarts. The
+  open tab keeps working, because its code is already loaded.
 
 ## Install
 
