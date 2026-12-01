@@ -1,4 +1,4 @@
-import { formatElapsed, formatTimestamp, groupJobs, isOverview, statusText } from "./view.js";
+import { formatElapsed, formatTimestamp, groupJobs, isOverview, scheduleStateText, statusText } from "./view.js";
 const REFRESH_MS = 2000;
 const SVG_NS = "http://www.w3.org/2000/svg";
 const style = `
@@ -34,8 +34,23 @@ const style = `
   .status-failed, .status-timed_out, .status-start_failed { color: var(--pi-danger, var(--pi-error, #c0392b)); }
   .status-interrupted, .status-never { color: var(--pi-muted, var(--pi-text, currentColor)); opacity: .75; }
   .status-running { color: var(--pi-accent, #6d4aff); }
+  .schedule-state { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+  .schedule-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+  .schedule-active { color: var(--pi-success, var(--pi-accent, #6d4aff)); }
+  .schedule-inactive, .schedule-unknown { color: var(--pi-muted, var(--pi-text, currentColor)); }
+  .state-note { margin-top: 2px; }
   .spin { animation: jobs-spin 1s linear infinite; transform-origin: 12px 12px; }
   @keyframes jobs-spin { to { transform: rotate(360deg); } }
+  @media (max-width: 700px) {
+    .jobs { padding: 12px; }
+    table, tbody, tr, td { display: block; width: 100%; box-sizing: border-box; }
+    thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    tbody { display: flex; flex-direction: column; gap: 8px; }
+    tbody tr { border: 1px solid color-mix(in srgb, currentColor 18%, transparent); border-radius: 8px; overflow: hidden; }
+    td { display: grid; grid-template-columns: minmax(78px, .35fr) minmax(0, 1fr); gap: 8px; padding: 7px 10px; }
+    td::before { content: attr(data-label); font-size: .78rem; font-weight: 600; opacity: .65; }
+    td:last-child { border-bottom: 0; }
+  }
 `;
 export function defineJobsPanel() {
     if (customElements.get("jobs-panel") !== undefined)
@@ -183,6 +198,29 @@ class JobsPanel extends HTMLElement {
             this.#render();
         }
     }
+    async #setSchedule(name, active) {
+        const peer = this.#peer();
+        if (peer === undefined)
+            return;
+        this.#busy.add(name);
+        this.#notice = undefined;
+        this.#render();
+        try {
+            const operation = active ? "activateSchedule" : "deactivateSchedule";
+            const result = objectOf(await peer.request(operation, { name }));
+            this.#notice = textField(result, "message")
+                ?? `${active ? "Activated" : "Deactivated"} the schedule for ${name}.`;
+            if (this.isConnected)
+                setTimeout(() => void this.#reload(true), 300);
+        }
+        catch (error) {
+            this.#notice = message(error);
+        }
+        finally {
+            this.#busy.delete(name);
+            this.#render();
+        }
+    }
     async #stopJob(name) {
         const peer = this.#peer();
         if (peer === undefined)
@@ -308,23 +346,45 @@ class JobsPanel extends HTMLElement {
             title: `Stop ${job.name}`,
         }), button("Log", () => void this.#showLog(job.name), { className: "ui-button", title: `Show the log of ${job.name}` })));
     }
+    #scheduleButtons(job, busy) {
+        const scheduleButton = (active) => button(busy
+            ? `${active ? "Activating" : "Deactivating"}…`
+            : (active ? "Activate" : "Deactivate"), () => void this.#setSchedule(job.name, active), {
+            className: "ui-button",
+            disabled: busy || (active && !job.enabled),
+            title: active && !job.enabled
+                ? `Enable ${job.name} in jobs.toml before activating its schedule`
+                : `${active ? "Activate" : "Deactivate"} the schedule for ${job.name}`,
+        });
+        if (job.scheduleState === "unknown")
+            return [scheduleButton(true), scheduleButton(false)];
+        return [scheduleButton(job.scheduleState !== "active")];
+    }
     #jobTable(jobs, withSchedule) {
         const rows = jobs.map((job) => {
             const busy = this.#busy.has(job.name);
             const cells = [
-                element("td", { text: job.name }),
-                ...(withSchedule ? [element("td", { text: job.schedule })] : []),
-                ...(withSchedule ? [element("td", { text: job.enabled ? (job.nextAt ? formatTimestamp(job.nextAt) : "unknown") : "disabled" })] : []),
-                element("td", {}, element("div", { class: "row" }, statusIcon(job), element("span", { text: statusText(job) }))),
-                element("td", {}, element("div", { class: "row" }, button("Run", () => void this.#run(job.name), {
+                element("td", { text: job.name, "data-label": "Job" }),
+                ...(withSchedule ? [element("td", { text: job.schedule, "data-label": "Schedule" })] : []),
+                ...(withSchedule ? [element("td", { "data-label": "State" }, element("div", {}, element("div", { class: `schedule-state schedule-${job.scheduleState ?? "unknown"}` }, element("span", { class: "schedule-dot", "aria-hidden": "true" }), element("span", { text: scheduleStateText(job) })), ...(!job.enabled ? [element("div", { class: "muted state-note", text: "Disabled in jobs.toml" })] : [])))] : []),
+                ...(withSchedule ? [element("td", {
+                        "data-label": "Next",
+                        text: !job.enabled
+                            ? "disabled"
+                            : job.scheduleState === "active"
+                                ? (job.nextAt ? formatTimestamp(job.nextAt) : "unknown")
+                                : "-",
+                    })] : []),
+                element("td", { "data-label": "Last" }, element("div", { class: "row" }, statusIcon(job), element("span", { text: statusText(job) }))),
+                element("td", { "data-label": "Actions" }, element("div", { class: "row" }, button("Run", () => void this.#run(job.name), {
                     className: "ui-button",
-                    disabled: busy,
-                    title: `Run ${job.name}`,
-                }), button("Log", () => void this.#showLog(job.name), { className: "ui-button", title: `Show the log of ${job.name}` }))),
+                    disabled: busy || job.running,
+                    title: job.running ? `${job.name} is already running` : `Run ${job.name}`,
+                }), ...(withSchedule ? this.#scheduleButtons(job, busy) : []), button("Log", () => void this.#showLog(job.name), { className: "ui-button", title: `Show the log of ${job.name}` }))),
             ];
             return element("tr", {}, ...cells);
         });
-        const headers = ["Job", ...(withSchedule ? ["Schedule", "Next"] : []), "Last", "Actions"];
+        const headers = ["Job", ...(withSchedule ? ["Schedule", "State", "Next"] : []), "Last", "Actions"];
         return element("table", {}, element("thead", {}, element("tr", {}, ...headers.map((text) => element("th", { text })))), element("tbody", {}, ...rows));
     }
     #renderLog(view, log) {

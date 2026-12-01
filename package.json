@@ -1,6 +1,6 @@
 {
   "name": "pi-web-jobs",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A PI WEB tab that shows the selected workspace's jobctl jobs, their schedules, running runs, logs, and run/stop actions.",
   "license": "MIT",
   "type": "module",
