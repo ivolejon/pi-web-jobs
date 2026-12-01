@@ -81,7 +81,6 @@ class JobsPanel extends HTMLElement {
     #error;
     #notice;
     #busy = new Set();
-    #confirmDelete;
     #log;
     #logPre;
     #logToken = 0;
@@ -236,8 +235,12 @@ class JobsPanel extends HTMLElement {
         const peer = this.#peer();
         if (peer === undefined)
             return;
+        // A native modal: it blocks, cannot be missed, and needs no dialog of its own.
+        const confirmed = window.confirm(`Delete the job "${name}"?\n\n`
+            + "This removes its definition from its config file, its scheduler entry and its run history.");
+        if (!confirmed)
+            return;
         this.#busy.add(name);
-        this.#confirmDelete = undefined;
         this.#notice = undefined;
         this.#render();
         try {
@@ -402,24 +405,7 @@ class JobsPanel extends HTMLElement {
         return [scheduleButton(job.scheduleState !== "active")];
     }
     #deleteButtons(job, busy) {
-        if (this.#confirmDelete === job.name) {
-            return [
-                button("Delete", () => void this.#deleteJob(job.name), {
-                    className: `${BUTTON} danger`,
-                    disabled: busy,
-                    title: `Delete ${job.name} from its config file, its schedule and its run history`,
-                }),
-                button("Cancel", () => {
-                    this.#confirmDelete = undefined;
-                    this.#render();
-                }, { className: BUTTON, title: `Keep ${job.name}` }),
-            ];
-        }
-        return [button("Delete", () => {
-                this.#confirmDelete = job.name;
-                this.#notice = `Delete ${job.name}? This removes its definition, its schedule and its run history.`;
-                this.#render();
-            }, {
+        return [button("Delete", () => void this.#deleteJob(job.name), {
                 className: `${BUTTON} danger`,
                 disabled: busy || job.running,
                 title: job.running ? `Stop ${job.name} before deleting it` : `Delete ${job.name}`,

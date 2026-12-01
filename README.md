@@ -26,9 +26,10 @@ tab puts the two beside each other:
 - **Log** reads the latest run's `output.log` without leaving the tab.
 
 **Delete** removes a job for good: its definition from the config file that holds it, its scheduler unit, and
-its run history. It asks once before doing anything, because the definition is a file in the repository. A
-definition that is an inline `jobs.<name> = { … }` rather than a `[jobs.<name>]` table is refused, since
-rewriting it correctly needs a TOML writer this plugin does not have. A running job must be stopped first.
+its run history. The browser's own confirm dialog asks once before anything happens, because the definition is a
+file in the repository. A definition that is an inline `jobs.<name> = { … }` rather than a `[jobs.<name>]` table
+is refused, since rewriting it correctly needs a TOML writer this plugin does not have. A running job must be
+stopped first.
 
 A workspace may also carry a `jobs.local.toml` beside `jobs.toml`. The panel reads both, in that order, and
 hands both to `jobctl`, which lets the local file restate a job the shared file defines. The header lists
