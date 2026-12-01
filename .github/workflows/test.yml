@@ -11,11 +11,11 @@ jobs:
   test:
     # A pull request runs on Linux only: it is the cheapest runner, and the suite is
     # Node and TypeScript. macOS covers the launchd and path handling that only that
-    # platform reaches, and it runs on the push to main that merges the change.
-    if: github.event_name != 'pull_request' || matrix.os == 'ubuntu-latest'
+    # platform reaches, and it runs on main after the change is merged. The matrix is
+    # built by an expression because `matrix` is not available in a job-level `if`.
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest"]') || fromJSON('["ubuntu-latest","macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
