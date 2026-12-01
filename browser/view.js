@@ -11,6 +11,7 @@ export const OPERATIONS = {
     logs: "logs",
     activateSchedule: "activate-schedule",
     deactivateSchedule: "deactivate-schedule",
+    deleteJob: "delete-job",
 };
 /** The host's rule for an operation name. */
 export const OPERATION_PATTERN = /^[a-z][a-z0-9.-]*$/u;

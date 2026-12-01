@@ -154,6 +154,11 @@
           }
           return { message: `${active ? "Activated" : "Deactivated"} the schedule for ${input.name}.` };
         }
+        if (operation === "delete-job") {
+          const index = jobs.findIndex((entry) => entry.name === input.name);
+          if (index >= 0) jobs.splice(index, 1);
+          return { message: `Deleted ${input.name} from jobs.local.toml with 2 runs.` };
+        }
         return { message: "ok" };
       },
     };

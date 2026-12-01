@@ -34,6 +34,7 @@ export const OPERATIONS = {
   logs: "logs",
   activateSchedule: "activate-schedule",
   deactivateSchedule: "deactivate-schedule",
+  deleteJob: "delete-job",
 } as const;
 
 /** The host's rule for an operation name. */

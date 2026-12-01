@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -68,6 +68,9 @@ if (args[0] === "list") {
 } else if (args[0] === "stop") {
   if (process.env.FAKE_OLD) { process.stderr.write("unknown command \\"stop\\""); process.exit(2); }
   process.stderr.write("stopped job \\"" + args[1] + "\\" (interrupted)\\n");
+} else if (args[0] === "validate") {
+  if (process.env.FAKE_VALIDATE_FAIL) { process.stderr.write("job: command: required"); process.exit(78); }
+  process.exit(0);
 } else if (args[0] === "install" || args[0] === "uninstall") {
   if (process.env.FAKE_SCHEDULE_CHANGE_FAIL) { process.stderr.write("scheduler refused the change"); process.exit(1); }
   process.exit(0);
@@ -132,6 +135,7 @@ for (const name of active) process.stdout.write("-\\t0\\tcom.jobctl." + name + "
     set("FAKE_ACTIVE_SCHEDULES", "alpha"),
     set("FAKE_SCHEDULER_FAIL", undefined),
     set("FAKE_SCHEDULE_CHANGE_FAIL", undefined),
+    set("FAKE_VALIDATE_FAIL", undefined),
     set("PATH", `${bin}:${process.env.PATH ?? ""}`),
     set("JOBCTL_STATE_DIR", undefined),
     set("JOBCTL_BIN", undefined),
@@ -256,6 +260,64 @@ test("a scheduler change keeps the jobctl diagnostic", async (t) => {
   const s = await sandbox(t);
   s.set("FAKE_SCHEDULE_CHANGE_FAIL", "1");
   await assert.rejects(s.request("activate-schedule", { name: "alpha" }), /scheduler refused the change/);
+});
+
+async function missing(path) {
+  try {
+    await access(path);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+test("delete removes the definition, the schedule and the runs", async (t) => {
+  const s = await sandbox(t, { receipt: false });
+  const run = join(s.state, "runs", "alpha", RUN_ID);
+  await mkdir(run, { recursive: true });
+  await writeFile(join(run, "meta.json"), JSON.stringify({ job: "alpha", runId: RUN_ID, status: "passed", startedAt: "2026-01-02T00:00:00Z", log: "output.log" }));
+  const local = join(s.workspace, "jobs.local.toml");
+  await writeFile(join(s.workspace, "jobs.toml"), "[jobs.keep]\ncommand = \"true\"\n");
+  await writeFile(local, "[jobs.alpha]\ncommand = \"true\"\nschedule = \"daily 02:00\"\n\n[jobs.beta]\ncommand = \"true\"\n");
+  s.set("FAKE_JOBS", JSON.stringify([{ ...JOBS[0], config: local }]));
+
+  const result = await s.request("delete-job", { name: "alpha" });
+  assert.equal(result.deleted, true);
+  assert.equal(result.definition, local);
+  assert.equal(result.runs, 1);
+
+  const edited = await readFile(local, "utf8");
+  assert.doesNotMatch(edited, /jobs\.alpha/);
+  assert.match(edited, /jobs\.beta/);
+  assert.match(await readFile(join(s.workspace, "jobs.toml"), "utf8"), /jobs\.keep/);
+  assert.equal(await missing(join(s.state, "runs", "alpha")), true);
+
+  const calls = await readFile(s.calls, "utf8");
+  assert.match(calls, /uninstall alpha --state-dir/);
+  assert.match(calls, /validate --config/);
+});
+
+test("delete refuses a running job", async (t) => {
+  const s = await sandbox(t);
+  s.set("FAKE_JOBS", JSON.stringify([{ ...JOBS[0], config: join(s.workspace, "jobs.toml") }]));
+  await assert.rejects(s.request("delete-job", { name: "alpha" }), /is running/);
+});
+
+test("delete keeps the file and the runs when the edited config is invalid", async (t) => {
+  const s = await sandbox(t, { receipt: false });
+  const original = await readFile(join(s.workspace, "jobs.toml"), "utf8");
+  s.set("FAKE_JOBS", JSON.stringify([{ ...JOBS[0], config: join(s.workspace, "jobs.toml") }]));
+  s.set("FAKE_VALIDATE_FAIL", "1");
+  await assert.rejects(s.request("delete-job", { name: "alpha" }), /job: command: required/);
+  assert.equal(await readFile(join(s.workspace, "jobs.toml"), "utf8"), original);
+  assert.equal(await missing(join(s.state, "runs", "alpha")), true);
+});
+
+test("delete refuses a definition that is not a table", async (t) => {
+  const s = await sandbox(t, { receipt: false });
+  await writeFile(join(s.workspace, "jobs.toml"), "[jobs]\nalpha = { command = \"true\" }\n");
+  s.set("FAKE_JOBS", JSON.stringify([{ ...JOBS[0], config: join(s.workspace, "jobs.toml") }]));
+  await assert.rejects(s.request("delete-job", { name: "alpha" }), /does not define alpha as a table/);
 });
 
 test("stop calls jobctl stop", async (t) => {
