@@ -1,4 +1,5 @@
 import { defineJobsPanel } from "./jobs-panel.js";
+import { defineJobsActivity } from "./jobs-activity.js";
 /**
  * The Jobs tab: the selected workspace's jobctl jobs, their schedules, the runs
  * that are in progress now, logs, and Run and Stop actions.
@@ -32,6 +33,7 @@ const plugin = {
     requires: [stylesheetIntegrationCapability],
     activate: ({ html, svg }) => {
         defineJobsPanel();
+        defineJobsActivity();
         return {
             start({ capabilities }) {
                 try {
@@ -58,6 +60,7 @@ const plugin = {
             `,
                         order: 46,
                         invalidationResources: ["workspace.files"],
+                        badge: (context) => html `<jobs-activity .context=${context}></jobs-activity>`,
                         render: (context) => html `<jobs-panel .context=${context} .stylesheetIntegration=${stylesheetIntegration}></jobs-panel>`,
                     },
                 ],
