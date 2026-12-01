@@ -18,9 +18,26 @@ export type Job = {
 /** The server's overview response. */
 export type Overview = {
   version: 1;
-  config: { path: string; exists: boolean };
+  config: { paths: string[]; exists: boolean };
   jobs: Job[];
 };
+
+/**
+ * Operations this plugin exposes. PI WEB accepts only `/^[a-z][a-z0-9.-]*$/`
+ * and at most 128 characters, so a camelCase name is rejected before it reaches
+ * the plugin.
+ */
+export const OPERATIONS = {
+  overview: "overview",
+  run: "run",
+  stop: "stop",
+  logs: "logs",
+  activateSchedule: "activate-schedule",
+  deactivateSchedule: "deactivate-schedule",
+} as const;
+
+/** The host's rule for an operation name. */
+export const OPERATION_PATTERN = /^[a-z][a-z0-9.-]*$/u;
 
 export type JobGroups = {
   running: Job[];
@@ -102,7 +119,9 @@ export function isOverview(value: unknown): value is Overview {
   const config = candidate["config"];
   if (config === null || typeof config !== "object") return false;
   const configFields = config as Record<string, unknown>;
-  if (typeof configFields["path"] !== "string" || typeof configFields["exists"] !== "boolean") return false;
+  const paths = configFields["paths"];
+  if (!Array.isArray(paths) || !paths.every((path) => typeof path === "string")) return false;
+  if (typeof configFields["exists"] !== "boolean") return false;
   const jobs = candidate["jobs"];
   return Array.isArray(jobs) && jobs.every(isJob);
 }

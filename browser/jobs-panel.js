@@ -1,4 +1,4 @@
-import { formatElapsed, formatTimestamp, groupJobs, isOverview, scheduleStateText, statusText } from "./view.js";
+import { formatElapsed, formatTimestamp, groupJobs, isOverview, scheduleStateText, statusText, OPERATIONS } from "./view.js";
 const REFRESH_MS = 2000;
 const SVG_NS = "http://www.w3.org/2000/svg";
 /**
@@ -45,6 +45,7 @@ const style = `
   .schedule-active { color: var(--pi-success, var(--pi-accent, #6d4aff)); }
   .schedule-inactive, .schedule-unknown { color: var(--pi-muted, var(--pi-text, currentColor)); }
   .state-note { margin-top: 2px; }
+  .sources { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
   .spin { animation: jobs-spin 1s linear infinite; transform-origin: 12px 12px; }
   @keyframes jobs-spin { to { transform: rotate(360deg); } }
   @media (max-width: 700px) {
@@ -212,7 +213,7 @@ class JobsPanel extends HTMLElement {
         this.#notice = undefined;
         this.#render();
         try {
-            const operation = active ? "activateSchedule" : "deactivateSchedule";
+            const operation = active ? OPERATIONS.activateSchedule : OPERATIONS.deactivateSchedule;
             const result = objectOf(await peer.request(operation, { name }));
             this.#notice = textField(result, "message")
                 ?? `${active ? "Activated" : "Deactivated"} the schedule for ${name}.`;
@@ -305,7 +306,10 @@ class JobsPanel extends HTMLElement {
             || previous.scrollHeight - previous.scrollTop - previous.clientHeight < 24;
         const offset = previous?.scrollTop ?? 0;
         const view = element("div", { class: "jobs" });
-        view.append(element("div", { class: "toolbar" }, element("div", {}, element("h2", { text: "Jobs" }), element("div", { class: "muted", text: this.#data?.config.path ?? this.#context?.workspace.label ?? "" })), button("Refresh", () => void this.#reload(), { className: BUTTON })));
+        const sources = this.#data?.config.paths ?? [];
+        view.append(element("div", { class: "toolbar" }, element("div", {}, element("h2", { text: "Jobs" }), sources.length === 0
+            ? element("div", { class: "muted", text: this.#context?.workspace.label ?? "" })
+            : element("div", { class: "sources" }, ...sources.map((path) => element("div", { class: "muted", text: path })))), button("Refresh", () => void this.#reload(), { className: BUTTON })));
         if (this.#notice !== undefined) {
             view.append(element("p", { class: "notice", role: "status", text: this.#notice }));
         }
@@ -330,7 +334,7 @@ class JobsPanel extends HTMLElement {
     }
     #renderData(view, data) {
         if (!data.config.exists) {
-            view.append(element("p", { class: "empty", text: "No jobs.toml in this workspace." }), element("p", { class: "muted", text: `Expected at ${data.config.path}.` }));
+            view.append(element("p", { class: "empty", text: "No jobs.toml in this workspace." }), element("p", { class: "muted", text: "Expected at jobs.toml, or beside it as jobs.local.toml." }));
             return;
         }
         const groups = groupJobs(data.jobs);

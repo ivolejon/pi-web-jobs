@@ -25,8 +25,13 @@ tab puts the two beside each other:
   scheduled one.
 - **Log** reads the latest run's `output.log` without leaving the tab.
 
-The tab does not edit `jobs.toml` or delete runs. Schedule definitions stay version-controlled in `jobs.toml`,
+The tab does not edit `jobs.toml` or delete runs. Schedule definitions stay in the repository's `jobs.toml`,
 while activation stays with systemd or launchd through `jobctl`.
+
+A workspace may also carry a `jobs.local.toml` beside `jobs.toml`. The panel reads both, in that order, and
+hands both to `jobctl`, which lets the local file restate a job the shared file defines. The header lists
+every file it read, so a job is never shown without saying where it came from. The same pairing is what
+`jobctl install` pins into the scheduler unit, so a scheduled run reads the same files as the panel.
 
 ## Requirements
 
@@ -34,7 +39,7 @@ while activation stays with systemd or launchd through `jobctl`.
   checked on PI WEB `1.202611.6`. An older host skips the tab instead of rendering it unstyled.
 - `jobctl` with the `stop`, `install`, and `uninstall` commands. Put it on the session daemon's `PATH` or set
   `binary` below.
-- A `jobs.toml` in the selected workspace.
+- A `jobs.toml` in the selected workspace, and optionally a `jobs.local.toml` beside it.
 - A session-daemon restart after installation, because the plugin has a server entry. A browser reload alone is
   not enough.
 
@@ -100,7 +105,8 @@ Restart the session daemon after a settings change.
 
 | Section | Source |
 | --- | --- |
-| Scheduled jobs | `jobctl list --json` for the workspace's config |
+| Config files | `<workspace>/jobs.toml`, then `<workspace>/jobs.local.toml` when it exists |
+| Scheduled jobs | `jobctl list --json` over every config file |
 | Schedule state on Linux | The active state of `jobctl-<name>.timer` in the systemd user manager |
 | Schedule state on macOS | Whether `com.jobctl.<name>` is loaded in the user's launchd domain |
 | Running now | The newest receipt under `stateDir/runs/<job>/` whose `status` is `running` |
@@ -117,7 +123,7 @@ light, dark or paper theme.
 The open log is remembered per workspace in session storage. After a page reload it reopens and scrolls to the
 bottom. A refresh keeps your scroll position unless you were already at the bottom.
 
-**Activate** runs `jobctl install NAME` with the workspace's config and the configured state directory.
+**Activate** runs `jobctl install NAME` with every config file and the configured state directory.
 **Deactivate** runs `jobctl uninstall NAME`. Both operations use jobctl's ownership checks and show its diagnostic
 if the scheduler refuses the change. A job disabled in `jobs.toml` cannot be activated, but an existing scheduler
 entry can still be deactivated.

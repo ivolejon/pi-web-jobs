@@ -1,11 +1,12 @@
 import { execFile, spawn } from "node:child_process";
 import { access, open, readFile, readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 const exec = promisify(execFile);
 const JOB_NAME = /^[a-z0-9-]+$/;
 const RUN_ID = /^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}$/;
+const LOCAL_CONFIG = "jobs.local.toml";
 const LIST_TIMEOUT_MS = 10_000;
 const SCHEDULE_CHANGE_TIMEOUT_MS = 30_000;
 const RUN_PROBE_MS = 400;
@@ -29,9 +30,9 @@ const plugin = {
                                 return asJson(await runJob(scope.workspace.path, settings, input, signal));
                             case "stop":
                                 return asJson(await stopJob(settings, input));
-                            case "activateSchedule":
+                            case "activate-schedule":
                                 return asJson(await changeSchedule(scope.workspace.path, settings, input, true, signal));
-                            case "deactivateSchedule":
+                            case "deactivate-schedule":
                                 return asJson(await changeSchedule(scope.workspace.path, settings, input, false, signal));
                             case "logs":
                                 return asJson(await readLog(settings, input, signal));
@@ -81,12 +82,12 @@ function resolveBinary(value) {
     return value;
 }
 async function overview(workspacePath, settings, signal) {
-    const config = configPath(workspacePath, settings);
+    const paths = await configPaths(workspacePath, settings);
     const stateDir = stateDirectory(settings);
-    if (!(await exists(config))) {
-        return { version: 1, config: { path: config, exists: false }, stateDir, jobs: [] };
+    if (paths.length === 0) {
+        return { version: 1, config: { paths: [], exists: false }, stateDir, jobs: [] };
     }
-    const listed = await listJobs(config, stateDir, settings, signal);
+    const listed = await listJobs(paths, stateDir, settings, signal);
     const scheduleState = await scheduleStates(listed, signal);
     const jobs = await Promise.all(listed.map(async (job) => {
         const receipt = await latestReceipt(stateDir, job.name);
@@ -108,10 +109,14 @@ async function overview(workspacePath, settings, signal) {
         };
     }));
     jobs.sort((left, right) => left.name.localeCompare(right.name));
-    return { version: 1, config: { path: config, exists: true }, stateDir, jobs };
+    return { version: 1, config: { paths, exists: true }, stateDir, jobs };
 }
-async function listJobs(config, stateDir, settings, signal) {
-    const { stdout } = await jobctl(settings, ["list", "--json", "--config", config, "--state-dir", stateDir], signal);
+async function listJobs(paths, stateDir, settings, signal) {
+    const args = ["list", "--json"];
+    for (const path of paths)
+        args.push("--config", path);
+    args.push("--state-dir", stateDir);
+    const { stdout } = await jobctl(settings, args, signal);
     let value;
     try {
         value = JSON.parse(stdout);
@@ -190,16 +195,18 @@ async function launchdScheduleStates(names, signal) {
 }
 async function runJob(workspacePath, settings, input, signal) {
     const name = jobName(input);
-    const config = configPath(workspacePath, settings);
+    const paths = await configPaths(workspacePath, settings);
     const stateDir = stateDirectory(settings);
-    if (!(await exists(config)))
-        throw new Error("jobs.toml was not found in this workspace");
-    const listed = await listJobs(config, stateDir, settings, signal);
+    if (paths.length === 0)
+        throw new Error("No jobs.toml was found in this workspace");
+    const listed = await listJobs(paths, stateDir, settings, signal);
     if (!listed.some((job) => job.name === name))
         throw new Error(`Unknown job: ${name}`);
-    const child = startJobctl(settings, [
-        "run", name, "--config", config, "--state-dir", stateDir, "--trigger", "manual",
-    ]);
+    const args = ["run", name];
+    for (const path of paths)
+        args.push("--config", path);
+    args.push("--state-dir", stateDir, "--trigger", "manual");
+    const child = startJobctl(settings, args);
     const stderr = collectStderr(child);
     const early = await probe(child);
     if (early.state === "running") {
@@ -216,11 +223,11 @@ async function runJob(workspacePath, settings, input, signal) {
 }
 async function changeSchedule(workspacePath, settings, input, active, signal) {
     const name = jobName(input);
-    const config = configPath(workspacePath, settings);
+    const paths = await configPaths(workspacePath, settings);
     const stateDir = stateDirectory(settings);
-    if (!(await exists(config)))
-        throw new Error("jobs.toml was not found in this workspace");
-    const listed = await listJobs(config, stateDir, settings, signal);
+    if (paths.length === 0)
+        throw new Error("No jobs.toml was found in this workspace");
+    const listed = await listJobs(paths, stateDir, settings, signal);
     const job = listed.find((candidate) => candidate.name === name);
     if (job === undefined)
         throw new Error(`Unknown job: ${name}`);
@@ -229,9 +236,11 @@ async function changeSchedule(workspacePath, settings, input, active, signal) {
     if (active && job["enabled"] === false) {
         throw new Error(`Job ${name} is disabled in jobs.toml`);
     }
-    const args = active
-        ? ["install", name, "--config", config, "--state-dir", stateDir]
-        : ["uninstall", name, "--state-dir", stateDir];
+    const args = active ? ["install", name] : ["uninstall", name];
+    if (active)
+        for (const path of paths)
+            args.push("--config", path);
+    args.push("--state-dir", stateDir);
     await jobctl(settings, args, signal, SCHEDULE_CHANGE_TIMEOUT_MS);
     return {
         changed: true,
@@ -404,10 +413,17 @@ function jobName(input) {
         throw new Error("Invalid job name");
     return name;
 }
-function configPath(workspacePath, settings) {
-    if (settings.config !== undefined)
-        return resolvePath(settings.config, workspacePath);
-    return join(workspacePath, "jobs.toml");
+// configPaths answers the configuration files the panel reads, in load order. It
+// mirrors jobctl's own pairing: the main file, then the local file beside it.
+// A local file that does not exist is left out, so jobctl never opens it.
+async function configPaths(workspacePath, settings) {
+    const main = settings.config !== undefined
+        ? resolvePath(settings.config, workspacePath)
+        : join(workspacePath, "jobs.toml");
+    if (!(await exists(main)))
+        return [];
+    const local = join(dirname(main), LOCAL_CONFIG);
+    return (await exists(local)) ? [main, local] : [main];
 }
 function stateDirectory(settings) {
     if (settings.stateDir !== undefined)

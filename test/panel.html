@@ -119,7 +119,7 @@
 
     const data = {
       version: 1,
-      config: { path: "/srv/example/jobs.toml", exists: true },
+      config: { paths: ["/srv/example/jobs.toml", "/srv/example/jobs.local.toml"], exists: true },
       stateDir: "/root/.local/state/jobctl",
       jobs,
     };
@@ -145,8 +145,8 @@
             log,
           };
         }
-        if (operation === "activateSchedule" || operation === "deactivateSchedule") {
-          const active = operation === "activateSchedule";
+        if (operation === "activate-schedule" || operation === "deactivate-schedule") {
+          const active = operation === "activate-schedule";
           const job = jobs.find((entry) => entry.name === input.name);
           if (job) {
             job.scheduleState = active ? "active" : "inactive";
