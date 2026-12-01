@@ -1,4 +1,19 @@
 /** Pure view helpers, kept free of the DOM so they can be tested with node --test. */
+/**
+ * Operations this plugin exposes. PI WEB accepts only `/^[a-z][a-z0-9.-]*$/`
+ * and at most 128 characters, so a camelCase name is rejected before it reaches
+ * the plugin.
+ */
+export const OPERATIONS = {
+    overview: "overview",
+    run: "run",
+    stop: "stop",
+    logs: "logs",
+    activateSchedule: "activate-schedule",
+    deactivateSchedule: "deactivate-schedule",
+};
+/** The host's rule for an operation name. */
+export const OPERATION_PATTERN = /^[a-z][a-z0-9.-]*$/u;
 export function groupJobs(jobs) {
     const running = [];
     const scheduled = [];
@@ -83,7 +98,10 @@ export function isOverview(value) {
     if (config === null || typeof config !== "object")
         return false;
     const configFields = config;
-    if (typeof configFields["path"] !== "string" || typeof configFields["exists"] !== "boolean")
+    const paths = configFields["paths"];
+    if (!Array.isArray(paths) || !paths.every((path) => typeof path === "string"))
+        return false;
+    if (typeof configFields["exists"] !== "boolean")
         return false;
     const jobs = candidate["jobs"];
     return Array.isArray(jobs) && jobs.every(isJob);

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import plugin from "../server/plugin.js";
+import { OPERATIONS } from "../browser/view.js";
 
 const RUN_ID = "20260102T000000Z-abcdef";
 const JOBS = [{
@@ -144,6 +145,7 @@ test("overview merges jobctl jobs with the latest receipt", async (t) => {
   const result = await s.request("overview");
   assert.equal(result.version, 1);
   assert.equal(result.config.exists, true);
+  assert.deepEqual(result.config.paths, [join(s.workspace, "jobs.toml")]);
   assert.equal(result.jobs.length, 1);
   assert.equal(result.jobs[0].name, "alpha");
   assert.equal(result.jobs[0].scheduleState, "active");
@@ -173,6 +175,7 @@ test("a workspace without jobs.toml is an empty overview", async (t) => {
   await rm(join(s.workspace, "jobs.toml"));
   const result = await s.request("overview");
   assert.equal(result.config.exists, false);
+  assert.deepEqual(result.config.paths, []);
   assert.deepEqual(result.jobs, []);
 });
 
@@ -207,9 +210,26 @@ test("run returns a quick jobctl failure", async (t) => {
   await assert.rejects(s.request("run", { name: "alpha" }), /lock busy/);
 });
 
+test("a local config file beside jobs.toml is read and passed on", async (t) => {
+  const s = await sandbox(t);
+  const local = join(s.workspace, "jobs.local.toml");
+  await writeFile(local, "[jobs.alpha]\ncommand = \"true\"\nschedule = \"daily 03:00\"\n");
+  const overview = await s.request("overview");
+  assert.deepEqual(overview.config.paths, [join(s.workspace, "jobs.toml"), local]);
+
+  s.set("FAKE_RUN_SLEEP", "1500");
+  await s.request("run", { name: "alpha" });
+  await s.request("activate-schedule", { name: "alpha" });
+  const calls = await readFile(s.calls, "utf8");
+  for (const line of calls.split("\n").filter((entry) => entry.startsWith("run ") || entry.startsWith("install "))) {
+    assert.equal((line.match(/--config /g) ?? []).length, 2, `${line} must name both config files`);
+    assert.ok(line.includes(local), `${line} must name the local file`);
+  }
+});
+
 test("activate installs a scheduled job", async (t) => {
   const s = await sandbox(t);
-  const result = await s.request("activateSchedule", { name: "alpha" });
+  const result = await s.request("activate-schedule", { name: "alpha" });
   assert.equal(result.active, true);
   const calls = await readFile(s.calls, "utf8");
   assert.match(calls, /install alpha --config .*jobs\.toml --state-dir .*state/);
@@ -217,7 +237,7 @@ test("activate installs a scheduled job", async (t) => {
 
 test("deactivate uninstalls a scheduled job", async (t) => {
   const s = await sandbox(t);
-  const result = await s.request("deactivateSchedule", { name: "alpha" });
+  const result = await s.request("deactivate-schedule", { name: "alpha" });
   assert.equal(result.active, false);
   const calls = await readFile(s.calls, "utf8");
   assert.match(calls, /uninstall alpha --state-dir .*state/);
@@ -228,14 +248,14 @@ test("activate refuses manual and disabled jobs", async (t) => {
     { ...JOBS[0], name: "manual", schedule: "", status: "never" },
     { ...JOBS[0], name: "disabled", enabled: false, status: "never" },
   ] });
-  await assert.rejects(s.request("activateSchedule", { name: "manual" }), /has no schedule/);
-  await assert.rejects(s.request("activateSchedule", { name: "disabled" }), /disabled in jobs\.toml/);
+  await assert.rejects(s.request("activate-schedule", { name: "manual" }), /has no schedule/);
+  await assert.rejects(s.request("activate-schedule", { name: "disabled" }), /disabled in jobs\.toml/);
 });
 
 test("a scheduler change keeps the jobctl diagnostic", async (t) => {
   const s = await sandbox(t);
   s.set("FAKE_SCHEDULE_CHANGE_FAIL", "1");
-  await assert.rejects(s.request("activateSchedule", { name: "alpha" }), /scheduler refused the change/);
+  await assert.rejects(s.request("activate-schedule", { name: "alpha" }), /scheduler refused the change/);
 });
 
 test("stop calls jobctl stop", async (t) => {
@@ -276,4 +296,15 @@ test("invalid input and unknown operations are refused", async (t) => {
   await assert.rejects(s.request("run", { name: "Bad_Name" }), /Invalid job name/);
   await assert.rejects(s.request("overview", {}, AbortSignal.abort()), /cancelled/);
   await assert.rejects(s.request("nope"), /Unknown Jobs operation/);
+});
+
+test("the panel's operation names are all handled by the server", async (t) => {
+  for (const operation of Object.values(OPERATIONS)) {
+    const s = await sandbox(t);
+    const error = await s.request(operation, { name: "alpha" }).then(
+      () => undefined,
+      (failure) => failure instanceof Error ? failure.message : String(failure),
+    );
+    if (error !== undefined) assert.doesNotMatch(error, /Unknown Jobs operation/, `${operation} is not handled`);
+  }
 });

@@ -6,6 +6,8 @@ import {
   formatTimestamp,
   groupJobs,
   isOverview,
+  OPERATION_PATTERN,
+  OPERATIONS,
   scheduleStateText,
   statusText,
 } from "../browser/view.js";
@@ -23,6 +25,14 @@ const job = (name, overrides = {}) => ({
   runId: null,
   running: false,
   ...overrides,
+});
+
+test("every operation name satisfies the host's operation rule", () => {
+  for (const [key, value] of Object.entries(OPERATIONS)) {
+    assert.match(value, OPERATION_PATTERN, `${key} must match the host pattern`);
+    assert.ok(value.length <= 128, `${key} must fit the host limit`);
+  }
+  assert.equal(OPERATION_PATTERN.test("activateSchedule"), false);
 });
 
 test("groupJobs separates running, scheduled and manual jobs", () => {
@@ -55,9 +65,10 @@ test("format helpers render times, durations and absent values", () => {
 });
 
 test("isOverview accepts the server shape and rejects malformed responses", () => {
-  const valid = { version: 1, config: { path: "/w/jobs.toml", exists: true }, jobs: [job("a")] };
+  const valid = { version: 1, config: { paths: ["/w/jobs.toml", "/w/jobs.local.toml"], exists: true }, jobs: [job("a")] };
   assert.equal(isOverview(valid), true);
   assert.equal(isOverview({ ...valid, jobs: [{ name: "a" }] }), false);
+  assert.equal(isOverview({ ...valid, config: { path: "/w/jobs.toml", exists: true } }), false);
   assert.equal(isOverview({ ...valid, jobs: [job("a", { scheduleState: "paused" })] }), false);
   assert.equal(isOverview({ ...valid, version: 2 }), false);
   assert.equal(isOverview(null), false);
