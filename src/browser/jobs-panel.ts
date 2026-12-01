@@ -79,6 +79,9 @@ const style = `
   .sources { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
   .spin { animation: jobs-spin 1s linear infinite; transform-origin: 12px 12px; }
   @keyframes jobs-spin { to { transform: rotate(360deg); } }
+  @media (min-width: 701px) {
+    td:first-child, td:last-child { white-space: nowrap; }
+  }
   @media (max-width: 700px) {
     .jobs { padding: 12px; }
     table, tbody, tr, td { display: block; width: 100%; box-sizing: border-box; }
@@ -110,6 +113,7 @@ class JobsPanel extends HTMLElement {
   #error: string | undefined;
   #notice: string | undefined;
   #busy = new Set<string>();
+  #confirmDelete: string | undefined;
   #log: LogState | undefined;
   #logPre: HTMLElement | undefined;
   #logToken = 0;
@@ -247,6 +251,30 @@ class JobsPanel extends HTMLElement {
       const result = objectOf(await peer.request(operation, { name }));
       this.#notice = textField(result, "message")
         ?? `${active ? "Activated" : "Deactivated"} the schedule for ${name}.`;
+      if (this.isConnected) setTimeout(() => void this.#reload(true), 300);
+    } catch (error) {
+      this.#notice = message(error);
+    } finally {
+      this.#busy.delete(name);
+      this.#render();
+    }
+  }
+
+  async #deleteJob(name: string): Promise<void> {
+    const peer = this.#peer();
+    if (peer === undefined) return;
+    this.#busy.add(name);
+    this.#confirmDelete = undefined;
+    this.#notice = undefined;
+    this.#render();
+    try {
+      const result = objectOf(await peer.request(OPERATIONS.deleteJob, { name }));
+      this.#notice = textField(result, "message") ?? `Deleted ${name}.`;
+      if (this.#log?.name === name) {
+        this.#log = undefined;
+        this.#logPre = undefined;
+        this.#storeLog(undefined);
+      }
       if (this.isConnected) setTimeout(() => void this.#reload(true), 300);
     } catch (error) {
       this.#notice = message(error);
@@ -426,6 +454,31 @@ class JobsPanel extends HTMLElement {
     return [scheduleButton(job.scheduleState !== "active")];
   }
 
+  #deleteButtons(job: Job, busy: boolean): HTMLElement[] {
+    if (this.#confirmDelete === job.name) {
+      return [
+        button("Delete", () => void this.#deleteJob(job.name), {
+          className: `${BUTTON} danger`,
+          disabled: busy,
+          title: `Delete ${job.name} from its config file, its schedule and its run history`,
+        }),
+        button("Cancel", () => {
+          this.#confirmDelete = undefined;
+          this.#render();
+        }, { className: BUTTON, title: `Keep ${job.name}` }),
+      ];
+    }
+    return [button("Delete", () => {
+      this.#confirmDelete = job.name;
+      this.#notice = `Delete ${job.name}? This removes its definition, its schedule and its run history.`;
+      this.#render();
+    }, {
+      className: `${BUTTON} danger`,
+      disabled: busy || job.running,
+      title: job.running ? `Stop ${job.name} before deleting it` : `Delete ${job.name}`,
+    })];
+  }
+
   #jobTable(jobs: readonly Job[], withSchedule: boolean): HTMLElement {
     const rows = jobs.map((job) => {
       const busy = this.#busy.has(job.name);
@@ -463,7 +516,12 @@ class JobsPanel extends HTMLElement {
               title: job.running ? `${job.name} is already running` : `Run ${job.name}`,
             }),
             ...(withSchedule ? this.#scheduleButtons(job, busy) : []),
-            button("Log", () => void this.#showLog(job.name), { className: BUTTON, title: `Show the log of ${job.name}` }),
+            button("Log", () => void this.#showLog(job.name), {
+              className: BUTTON,
+              disabled: job.runId === null,
+              title: job.runId === null ? `${job.name} has no runs yet` : `Show the log of ${job.name}`,
+            }),
+            ...this.#deleteButtons(job, busy),
           ),
         ),
       ];

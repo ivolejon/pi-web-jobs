@@ -1,5 +1,5 @@
 import { execFile, spawn } from "node:child_process";
-import { access, open, readFile, readdir, stat } from "node:fs/promises";
+import { access, open, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
@@ -34,6 +34,8 @@ const plugin = {
                                 return asJson(await changeSchedule(scope.workspace.path, settings, input, true, signal));
                             case "deactivate-schedule":
                                 return asJson(await changeSchedule(scope.workspace.path, settings, input, false, signal));
+                            case "delete-job":
+                                return asJson(await deleteJob(scope.workspace.path, settings, input, signal));
                             case "logs":
                                 return asJson(await readLog(settings, input, signal));
                             default:
@@ -248,6 +250,130 @@ async function changeSchedule(workspacePath, settings, input, active, signal) {
         active,
         message: active ? `Activated the schedule for ${name}.` : `Deactivated the schedule for ${name}.`,
     };
+}
+/**
+ * Removes a job for good: its definition in the config file that holds it, its
+ * scheduler unit, and its run history. The edited config is validated before
+ * anything is removed, and the file is replaced only once the rest succeeded.
+ */
+async function deleteJob(workspacePath, settings, input, signal) {
+    const name = jobName(input);
+    const paths = await configPaths(workspacePath, settings);
+    const stateDir = stateDirectory(settings);
+    if (paths.length === 0)
+        throw new Error("No jobs.toml was found in this workspace");
+    const listed = await listJobs(paths, stateDir, settings, signal);
+    const job = listed.find((candidate) => candidate.name === name);
+    if (job === undefined)
+        throw new Error(`Unknown job: ${name}`);
+    const receipt = await latestReceipt(stateDir, name);
+    if (receipt?.status === "running") {
+        throw new Error(`Job ${name} is running. Stop it before deleting it.`);
+    }
+    const definition = stringOf(job["config"]);
+    if (definition === null || !paths.includes(definition)) {
+        throw new Error(`jobctl did not report which config file defines ${name}`);
+    }
+    const original = await readFile(definition, "utf8");
+    const edited = removeJobDefinition(original, name, definition);
+    if ("error" in edited)
+        throw new Error(edited.error);
+    const candidate = join(dirname(definition), `.${basename(definition)}.${name}.delete`);
+    await writeFile(candidate, edited.text, { mode: 0o600 });
+    try {
+        const args = ["validate"];
+        for (const path of paths)
+            args.push("--config", path === definition ? candidate : path);
+        await jobctl(settings, args, signal);
+    }
+    finally {
+        await rm(candidate, { force: true });
+    }
+    await jobctl(settings, ["uninstall", name, "--state-dir", stateDir], signal, SCHEDULE_CHANGE_TIMEOUT_MS);
+    const runs = await countRuns(stateDir, name);
+    await rm(join(stateDir, "runs", name), { recursive: true, force: true });
+    await writeFile(definition, edited.text, "utf8");
+    return {
+        deleted: true,
+        name,
+        definition,
+        runs,
+        message: `Deleted ${name} from ${basename(definition)} with ${runs} ${runs === 1 ? "run" : "runs"}.`,
+    };
+}
+async function countRuns(stateDir, name) {
+    let entries;
+    try {
+        entries = await readdir(join(stateDir, "runs", name), { withFileTypes: true });
+    }
+    catch {
+        return 0;
+    }
+    return entries.filter((entry) => entry.isDirectory() && RUN_ID.test(entry.name)).length;
+}
+/**
+ * Removes every `[jobs.<name>]` table, including sub-tables such as
+ * `[jobs.<name>.env]`, and keeps the rest of the file byte for byte. A
+ * definition that is not a table (an inline `jobs.name = { … }`) is refused,
+ * because rewriting it correctly needs a TOML writer this plugin does not have.
+ */
+function removeJobDefinition(content, name, path) {
+    const lines = content.split("\n");
+    const headers = [];
+    lines.forEach((line, index) => {
+        const key = tableKey(line);
+        if (key !== undefined)
+            headers.push({ index, key });
+    });
+    const owned = headers.filter((header) => isJobTable(header.key, name));
+    if (owned.length === 0) {
+        return { error: `${path} does not define ${name} as a table. Remove it by hand.` };
+    }
+    // Walk backwards so every index before the removed span stays valid.
+    for (let i = headers.length - 1; i >= 0; i -= 1) {
+        const header = headers[i];
+        if (header === undefined || !isJobTable(header.key, name))
+            continue;
+        const next = headers[i + 1];
+        lines.splice(header.index, (next?.index ?? lines.length) - header.index);
+    }
+    const text = lines.join("\n").replace(/\n{3,}/g, "\n\n").replace(/^\n+/, "");
+    return { text: text.endsWith("\n") ? text : `${text}\n` };
+}
+function tableKey(line) {
+    const match = line.match(/^[ \t]*\[([^[\]\n]*)\][ \t]*(?:#.*)?$/);
+    if (match === null || match[1] === undefined)
+        return undefined;
+    return splitKey(match[1]);
+}
+function splitKey(text) {
+    const parts = [];
+    let current = "";
+    let quote;
+    for (const char of text) {
+        if (quote !== undefined) {
+            if (char === quote)
+                quote = undefined;
+            else
+                current += char;
+            continue;
+        }
+        if (char === '"' || char === "'") {
+            quote = char;
+            continue;
+        }
+        if (char === ".") {
+            parts.push(current.trim());
+            current = "";
+            continue;
+        }
+        current += char;
+    }
+    parts.push(current.trim());
+    return parts.filter((part) => part !== "");
+}
+function isJobTable(key, name) {
+    return key.length >= 2 && key[0] === "jobs" && key[1] === name;
 }
 async function stopJob(settings, input) {
     const name = jobName(input);

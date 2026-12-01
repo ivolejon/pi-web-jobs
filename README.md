@@ -25,8 +25,10 @@ tab puts the two beside each other:
   scheduled one.
 - **Log** reads the latest run's `output.log` without leaving the tab.
 
-The tab does not edit `jobs.toml` or delete runs. Schedule definitions stay in the repository's `jobs.toml`,
-while activation stays with systemd or launchd through `jobctl`.
+**Delete** removes a job for good: its definition from the config file that holds it, its scheduler unit, and
+its run history. It asks once before doing anything, because the definition is a file in the repository. A
+definition that is an inline `jobs.<name> = { … }` rather than a `[jobs.<name>]` table is refused, since
+rewriting it correctly needs a TOML writer this plugin does not have. A running job must be stopped first.
 
 A workspace may also carry a `jobs.local.toml` beside `jobs.toml`. The panel reads both, in that order, and
 hands both to `jobctl`, which lets the local file restate a job the shared file defines. The header lists
@@ -112,6 +114,7 @@ Restart the session daemon after a settings change.
 | Running now | The newest receipt under `stateDir/runs/<job>/` whose `status` is `running` |
 | Last | The newest receipt for the job |
 | Log | The last 64 KiB of the newest run's `output.log` |
+| Delete | `jobctl list --json` names the file; the table is removed, `jobctl uninstall` drops the unit, and `runs/<job>/` is removed |
 
 The tab refreshes every two seconds while it is open and when the workspace's files change.
 
@@ -148,7 +151,9 @@ Disabled jobs can still be run manually, as in jobctl.
   **Stop** refuses when the recorded runner is gone or its pid was reused (it compares the process start time).
 - **Stop** needs a jobctl version with the `stop` command and a run that wrote its process record. Runs started
   by an older build cannot be stopped this way.
-- The tab does not change schedule definitions or delete runs.
+- **Delete** edits the config file that holds the job. When that is the tracked `jobs.toml`, the change appears
+  as a diff in git; when it is `jobs.local.toml`, nothing else changes.
+- **Delete** removes `stateDir/runs/<job>/`, so the job's log and receipts are gone. Lock files are left alone.
 
 ## Development
 
