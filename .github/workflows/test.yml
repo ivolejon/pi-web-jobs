@@ -1,7 +1,10 @@
 name: test
 
 on:
+  # A branch push is covered by its pull request, which runs Linux only. Both
+  # platforms run on main, where the change has landed.
   push:
+    branches: [main]
   pull_request:
 
 permissions:
