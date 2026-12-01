@@ -1,7 +1,10 @@
 name: test
 
 on:
+  # A branch push is covered by its pull request, which runs Linux only. Both
+  # platforms run on main, where the change has landed.
   push:
+    branches: [main]
   pull_request:
 
 permissions:
@@ -9,9 +12,13 @@ permissions:
 
 jobs:
   test:
+    # A pull request runs on Linux only: it is the cheapest runner, and the suite is
+    # Node and TypeScript. macOS covers the launchd and path handling that only that
+    # platform reaches, and it runs on main after the change is merged. The matrix is
+    # built by an expression because `matrix` is not available in a job-level `if`.
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest"]') || fromJSON('["ubuntu-latest","macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

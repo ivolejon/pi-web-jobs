@@ -54,6 +54,11 @@ const plugin: PiWebPluginV5 = {
         }
       },
       contributions: {
+        stylesheets: [{
+          id: "badge",
+          url: new URL("./jobs-badge.css", import.meta.url).href,
+          order: 1000,
+        }],
         workspacePanels: [
           {
             id: "workspace.jobs",
