@@ -10,6 +10,13 @@ import type { Job, Overview } from "./view.js";
 const REFRESH_MS = 2000;
 const SVG_NS = "http://www.w3.org/2000/svg";
 
+/**
+ * PI WEB's shared UI bundle draws a bordered, filled button only for
+ * `ui-button--action`; `ui-button` alone is a flat text button. The class list
+ * lives in one place so a call site cannot silently drop the modifier.
+ */
+const BUTTON = "ui-button ui-button--action ui-button--compact";
+
 /** The part of the paired server peer this panel calls. */
 type RequestPeer = {
   request(operation: string, input: JsonValue, options?: PluginPeerRequestOptions): Promise<JsonValue>;
@@ -323,7 +330,7 @@ class JobsPanel extends HTMLElement {
         element("h2", { text: "Jobs" }),
         element("div", { class: "muted", text: this.#data?.config.path ?? this.#context?.workspace.label ?? "" }),
       ),
-      button("Refresh", () => void this.#reload(), { className: "ui-button" }),
+      button("Refresh", () => void this.#reload(), { className: BUTTON }),
     ));
     if (this.#notice !== undefined) {
       view.append(element("p", { class: "notice", role: "status", text: this.#notice }));
@@ -388,11 +395,11 @@ class JobsPanel extends HTMLElement {
       element("div", { class: "muted", text: `Running for ${formatElapsed(job.startedAt)}` }),
       element("div", { class: "row" },
         button(busy ? "Stopping…" : "Stop", () => void this.#stopJob(job.name), {
-          className: "ui-button",
+          className: BUTTON,
           disabled: busy,
           title: `Stop ${job.name}`,
         }),
-        button("Log", () => void this.#showLog(job.name), { className: "ui-button", title: `Show the log of ${job.name}` }),
+        button("Log", () => void this.#showLog(job.name), { className: BUTTON, title: `Show the log of ${job.name}` }),
       ),
     );
   }
@@ -404,7 +411,7 @@ class JobsPanel extends HTMLElement {
         : (active ? "Activate" : "Deactivate"),
       () => void this.#setSchedule(job.name, active),
       {
-        className: "ui-button",
+        className: BUTTON,
         disabled: busy || (active && !job.enabled),
         title: active && !job.enabled
           ? `Enable ${job.name} in jobs.toml before activating its schedule`
@@ -447,12 +454,12 @@ class JobsPanel extends HTMLElement {
         element("td", { "data-label": "Actions" },
           element("div", { class: "row" },
             button("Run", () => void this.#run(job.name), {
-              className: "ui-button",
+              className: BUTTON,
               disabled: busy || job.running,
               title: job.running ? `${job.name} is already running` : `Run ${job.name}`,
             }),
             ...(withSchedule ? this.#scheduleButtons(job, busy) : []),
-            button("Log", () => void this.#showLog(job.name), { className: "ui-button", title: `Show the log of ${job.name}` }),
+            button("Log", () => void this.#showLog(job.name), { className: BUTTON, title: `Show the log of ${job.name}` }),
           ),
         ),
       ];
@@ -486,7 +493,7 @@ class JobsPanel extends HTMLElement {
           this.#forceLogBottom = false;
           this.#storeLog(undefined);
           this.#render();
-        }, { className: "ui-button" }),
+        }, { className: BUTTON }),
       ),
       body,
     ));

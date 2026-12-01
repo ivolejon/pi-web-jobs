@@ -1,6 +1,12 @@
 import { formatElapsed, formatTimestamp, groupJobs, isOverview, scheduleStateText, statusText } from "./view.js";
 const REFRESH_MS = 2000;
 const SVG_NS = "http://www.w3.org/2000/svg";
+/**
+ * PI WEB's shared UI bundle draws a bordered, filled button only for
+ * `ui-button--action`; `ui-button` alone is a flat text button. The class list
+ * lives in one place so a call site cannot silently drop the modifier.
+ */
+const BUTTON = "ui-button ui-button--action ui-button--compact";
 const style = `
   :host { display: block; height: 100%; overflow: auto; }
   .jobs { display: flex; flex-direction: column; gap: 18px; padding: 16px; max-width: 1100px; }
@@ -299,7 +305,7 @@ class JobsPanel extends HTMLElement {
             || previous.scrollHeight - previous.scrollTop - previous.clientHeight < 24;
         const offset = previous?.scrollTop ?? 0;
         const view = element("div", { class: "jobs" });
-        view.append(element("div", { class: "toolbar" }, element("div", {}, element("h2", { text: "Jobs" }), element("div", { class: "muted", text: this.#data?.config.path ?? this.#context?.workspace.label ?? "" })), button("Refresh", () => void this.#reload(), { className: "ui-button" })));
+        view.append(element("div", { class: "toolbar" }, element("div", {}, element("h2", { text: "Jobs" }), element("div", { class: "muted", text: this.#data?.config.path ?? this.#context?.workspace.label ?? "" })), button("Refresh", () => void this.#reload(), { className: BUTTON })));
         if (this.#notice !== undefined) {
             view.append(element("p", { class: "notice", role: "status", text: this.#notice }));
         }
@@ -341,16 +347,16 @@ class JobsPanel extends HTMLElement {
     #runningCard(job) {
         const busy = this.#busy.has(job.name);
         return element("div", { class: "card" }, element("div", { class: "row" }, element("h4", { text: job.name }), statusIcon(job)), element("div", { class: "muted", text: job.schedule === "" ? "Manual runs" : job.schedule }), element("div", { class: "muted", text: `Started ${formatTimestamp(job.startedAt)}` }), element("div", { class: "muted", text: `Running for ${formatElapsed(job.startedAt)}` }), element("div", { class: "row" }, button(busy ? "Stopping…" : "Stop", () => void this.#stopJob(job.name), {
-            className: "ui-button",
+            className: BUTTON,
             disabled: busy,
             title: `Stop ${job.name}`,
-        }), button("Log", () => void this.#showLog(job.name), { className: "ui-button", title: `Show the log of ${job.name}` })));
+        }), button("Log", () => void this.#showLog(job.name), { className: BUTTON, title: `Show the log of ${job.name}` })));
     }
     #scheduleButtons(job, busy) {
         const scheduleButton = (active) => button(busy
             ? `${active ? "Activating" : "Deactivating"}…`
             : (active ? "Activate" : "Deactivate"), () => void this.#setSchedule(job.name, active), {
-            className: "ui-button",
+            className: BUTTON,
             disabled: busy || (active && !job.enabled),
             title: active && !job.enabled
                 ? `Enable ${job.name} in jobs.toml before activating its schedule`
@@ -377,10 +383,10 @@ class JobsPanel extends HTMLElement {
                     })] : []),
                 element("td", { "data-label": "Last" }, element("div", { class: "row" }, statusIcon(job), element("span", { text: statusText(job) }))),
                 element("td", { "data-label": "Actions" }, element("div", { class: "row" }, button("Run", () => void this.#run(job.name), {
-                    className: "ui-button",
+                    className: BUTTON,
                     disabled: busy || job.running,
                     title: job.running ? `${job.name} is already running` : `Run ${job.name}`,
-                }), ...(withSchedule ? this.#scheduleButtons(job, busy) : []), button("Log", () => void this.#showLog(job.name), { className: "ui-button", title: `Show the log of ${job.name}` }))),
+                }), ...(withSchedule ? this.#scheduleButtons(job, busy) : []), button("Log", () => void this.#showLog(job.name), { className: BUTTON, title: `Show the log of ${job.name}` }))),
             ];
             return element("tr", {}, ...cells);
         });
@@ -407,7 +413,7 @@ class JobsPanel extends HTMLElement {
             this.#forceLogBottom = false;
             this.#storeLog(undefined);
             this.#render();
-        }, { className: "ui-button" })), body));
+        }, { className: BUTTON })), body));
         return pre;
     }
 }
