@@ -42,27 +42,24 @@ export const OPERATIONS = {
 export const OPERATION_PATTERN = /^[a-z][a-z0-9.-]*$/u;
 
 export type JobGroups = {
-  running: Job[];
   scheduled: Job[];
-  manual: Job[];
+  onDemand: Job[];
 };
 
 export function groupJobs(jobs: readonly Job[]): JobGroups {
-  const running: Job[] = [];
   const scheduled: Job[] = [];
-  const manual: Job[] = [];
+  const onDemand: Job[] = [];
   for (const job of jobs) {
-    if (job.running) running.push(job);
     if (job.schedule !== "") scheduled.push(job);
-    else if (!job.running) manual.push(job);
+    else onDemand.push(job);
   }
   const byName = (left: Job, right: Job): number => left.name.localeCompare(right.name);
   return {
-    running: running.sort(byName),
     scheduled: scheduled.sort(byName),
-    // A manual job has no schedule to sort by, so the most recently finished run
-    // leads: the list answers "what ran last" before it answers "what exists".
-    manual: manual.sort((left, right) => byLatestFinish(left, right) || byName(left, right)),
+    // An on-demand job has no schedule to sort by, so the one running now comes
+    // first, then the most recently finished run; a job that never ran comes
+    // last. The list answers "what ran last" before "what exists".
+    onDemand: onDemand.sort((left, right) => byActivity(left, right) || byName(left, right)),
   };
 }
 
@@ -79,6 +76,12 @@ function finishTime(job: Job): number {
   const value = finishedAt(job);
   const time = value === null ? Number.NaN : Date.parse(value);
   return Number.isFinite(time) ? time : Number.NEGATIVE_INFINITY;
+}
+
+/** Running first, then the newest finish, then jobs that never ran. */
+function byActivity(left: Job, right: Job): number {
+  if (left.running !== right.running) return left.running ? -1 : 1;
+  return byLatestFinish(left, right);
 }
 
 function byLatestFinish(left: Job, right: Job): number {
@@ -121,8 +124,10 @@ export function formatDuration(value: unknown): string {
   return `${hours}h ${minutes}m`;
 }
 
-export function statusText(job: Job): string {
-  if (job.running) return "running";
+export function statusText(job: Job, now: number = Date.now()): string {
+  if (job.running) {
+    return job.startedAt === null ? "running" : `running · ${formatElapsed(job.startedAt, now)}`;
+  }
   if (job.durationSeconds !== null && job.durationSeconds !== undefined) {
     return `${job.status} · ${formatDuration(job.durationSeconds)}`;
   }

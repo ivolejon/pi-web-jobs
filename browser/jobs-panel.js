@@ -1,4 +1,4 @@
-import { ansiSegments, finishedAt, formatElapsed, formatTimestamp, groupJobs, isOverview, scheduleStateText, statusText, OPERATIONS, } from "./view.js";
+import { ansiSegments, finishedAt, formatTimestamp, groupJobs, isOverview, scheduleStateText, statusText, OPERATIONS, } from "./view.js";
 const REFRESH_MS = 2000;
 const SVG_NS = "http://www.w3.org/2000/svg";
 /**
@@ -36,20 +36,12 @@ const style = `
   .toolbar { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
   .toolbar h2 { margin: 0; font-size: 1.1rem; }
   .toolbar .muted { margin-top: 4px; }
-  h2, h3, h4 { margin: 0; }
+  h2, h3 { margin: 0; }
   h3 { font-size: .95rem; margin-bottom: 8px; }
-  h4 { font-size: .95rem; }
   .muted { opacity: .65; font-size: .85rem; }
   .last-run { display: flex; flex-direction: column; gap: 2px; }
   .last-run time { white-space: nowrap; }
   .empty { margin: 0; }
-  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; }
-  .card {
-    display: flex; flex-direction: column; gap: 8px;
-    background: var(--pi-surface, color-mix(in srgb, currentColor 4%, transparent));
-    border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
-    border-radius: 8px; padding: 12px;
-  }
   .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   table { width: 100%; border-collapse: collapse; font-size: .9rem; }
   th, td { padding: 6px 8px; text-align: left; vertical-align: top; border-bottom: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
@@ -402,23 +394,12 @@ class JobsPanel extends HTMLElement {
             return;
         }
         const groups = groupJobs(data.jobs);
-        view.append(element("section", {}, element("h3", { text: "Running now" }), groups.running.length === 0
-            ? element("p", { class: "empty muted", text: "Nothing is running." })
-            : element("div", { class: "cards" }, ...groups.running.map((job) => this.#runningCard(job)))));
         view.append(element("section", {}, element("h3", { text: "Scheduled" }), groups.scheduled.length === 0
             ? element("p", { class: "empty muted", text: "No scheduled jobs." })
             : this.#jobTable(groups.scheduled, true)));
-        view.append(element("section", {}, element("h3", { text: "On demand" }), groups.manual.length === 0
+        view.append(element("section", {}, element("h3", { text: "On demand" }), groups.onDemand.length === 0
             ? element("p", { class: "empty muted", text: "No on-demand jobs." })
-            : this.#jobTable(groups.manual, false)));
-    }
-    #runningCard(job) {
-        const busy = this.#busy.has(job.name);
-        return element("div", { class: "card" }, element("div", { class: "row" }, element("h4", { text: job.name }), statusIcon(job)), element("div", { class: "muted", text: job.schedule === "" ? "On demand" : job.schedule }), element("div", { class: "muted", text: `Started ${formatTimestamp(job.startedAt)}` }), element("div", { class: "muted", text: `Running for ${formatElapsed(job.startedAt)}` }), element("div", { class: "row" }, button(busy ? "Stopping…" : "Stop", () => void this.#stopJob(job.name), {
-            className: BUTTON,
-            disabled: busy,
-            title: `Stop ${job.name}`,
-        }), button("Log", () => void this.#showLog(job.name), { className: BUTTON, title: `Show the log of ${job.name}` })));
+            : this.#jobTable(groups.onDemand, false)));
     }
     #scheduleButtons(job, busy) {
         const scheduleButton = (active) => button(busy
@@ -456,12 +437,20 @@ class JobsPanel extends HTMLElement {
                                 ? (job.nextAt ? formatTimestamp(job.nextAt) : "unknown")
                                 : "-",
                     })] : []),
-                element("td", { "data-label": "Last run" }, element("div", { class: "last-run" }, element("time", { class: "muted", text: formatTimestamp(finishedAt(job)) }), element("div", { class: "row" }, statusIcon(job), element("span", { text: statusText(job) })))),
-                element("td", { "data-label": "Actions" }, element("div", { class: "row" }, button("Run", () => void this.#run(job.name), {
-                    className: BUTTON,
-                    disabled: busy || job.running,
-                    title: job.running ? `${job.name} is already running` : `Run ${job.name}`,
-                }), ...(withSchedule ? this.#scheduleButtons(job, busy) : []), button("Log", () => void this.#showLog(job.name), {
+                element("td", { "data-label": "Last run" }, element("div", { class: "last-run" }, element("time", { class: "muted", text: job.running
+                        ? `Started ${formatTimestamp(job.startedAt)}`
+                        : formatTimestamp(finishedAt(job)) }), element("div", { class: "row" }, statusIcon(job), element("span", { text: statusText(job) })))),
+                element("td", { "data-label": "Actions" }, element("div", { class: "row" }, job.running
+                    ? button(busy ? "Stopping…" : "Stop", () => void this.#stopJob(job.name), {
+                        className: BUTTON,
+                        disabled: busy,
+                        title: `Stop ${job.name}`,
+                    })
+                    : button("Run", () => void this.#run(job.name), {
+                        className: BUTTON,
+                        disabled: busy,
+                        title: `Run ${job.name}`,
+                    }), ...(withSchedule ? this.#scheduleButtons(job, busy) : []), button("Log", () => void this.#showLog(job.name), {
                     className: BUTTON,
                     disabled: job.runId === null,
                     title: job.runId === null ? `${job.name} has no runs yet` : `Show the log of ${job.name}`,
