@@ -6,6 +6,7 @@ import type {
 } from "@jmfederico/pi-web/plugin-api";
 import {
   ansiSegments,
+  finishedAt,
   formatElapsed,
   formatTimestamp,
   groupJobs,
@@ -81,6 +82,8 @@ const style = `
   h3 { font-size: .95rem; margin-bottom: 8px; }
   h4 { font-size: .95rem; }
   .muted { opacity: .65; font-size: .85rem; }
+  .last-run { display: flex; flex-direction: column; gap: 2px; }
+  .last-run time { white-space: nowrap; }
   .empty { margin: 0; }
   .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; }
   .card {
@@ -92,11 +95,10 @@ const style = `
   .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   table { width: 100%; border-collapse: collapse; font-size: .9rem; }
   th, td { padding: 6px 8px; text-align: left; vertical-align: top; border-bottom: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
-  th { font-size: .8rem; font-weight: 600; opacity: .7; }
+  .error { border: 1px solid color-mix(in srgb, var(--pi-danger, #c33) 45%, transparent); border-radius: 8px; padding: 10px 12px; }
   tbody tr { background: var(--pi-surface, color-mix(in srgb, currentColor 4%, transparent)); }
   tbody tr:hover { background: var(--pi-surface-hover, var(--pi-surface)); }
   .notice { margin: 0; }
-  .error { border: 1px solid color-mix(in srgb, var(--pi-danger, #c33) 45%, transparent); border-radius: 8px; padding: 10px 12px; }
   .error p { margin: 6px 0 0; }
   pre { margin: 0; padding: 10px; border-radius: 8px; background: color-mix(in srgb, currentColor 7%, transparent); max-height: 340px; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: .8rem; font-family: var(--pi-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace); line-height: 1.45; tab-size: 4; }
   .ansi-bold { font-weight: 600; }
@@ -451,9 +453,9 @@ class JobsPanel extends HTMLElement {
         : this.#jobTable(groups.scheduled, true),
     ));
     view.append(element("section", {},
-      element("h3", { text: "Manual" }),
+      element("h3", { text: "On demand" }),
       groups.manual.length === 0
-        ? element("p", { class: "empty muted", text: "No manual jobs." })
+        ? element("p", { class: "empty muted", text: "No on-demand jobs." })
         : this.#jobTable(groups.manual, false),
     ));
   }
@@ -465,7 +467,7 @@ class JobsPanel extends HTMLElement {
         element("h4", { text: job.name }),
         statusIcon(job),
       ),
-      element("div", { class: "muted", text: job.schedule === "" ? "Manual runs" : job.schedule }),
+      element("div", { class: "muted", text: job.schedule === "" ? "On demand" : job.schedule }),
       element("div", { class: "muted", text: `Started ${formatTimestamp(job.startedAt)}` }),
       element("div", { class: "muted", text: `Running for ${formatElapsed(job.startedAt)}` }),
       element("div", { class: "row" },
@@ -528,10 +530,13 @@ class JobsPanel extends HTMLElement {
               ? (job.nextAt ? formatTimestamp(job.nextAt) : "unknown")
               : "-",
         })] : []),
-        element("td", { "data-label": "Last" },
-          element("div", { class: "row" },
-            statusIcon(job),
-            element("span", { text: statusText(job) }),
+        element("td", { "data-label": "Last run" },
+          element("div", { class: "last-run" },
+            element("time", { class: "muted", text: formatTimestamp(finishedAt(job)) }),
+            element("div", { class: "row" },
+              statusIcon(job),
+              element("span", { text: statusText(job) }),
+            ),
           ),
         ),
         element("td", { "data-label": "Actions" },
@@ -553,7 +558,7 @@ class JobsPanel extends HTMLElement {
       ];
       return element("tr", {}, ...cells);
     });
-    const headers = ["Job", ...(withSchedule ? ["Schedule", "State", "Next"] : []), "Last", "Actions"];
+    const headers = ["Job", ...(withSchedule ? ["Schedule", "State", "Next"] : []), "Last run", "Actions"];
     return element("table", {},
       element("thead", {}, element("tr", {}, ...headers.map((text) => element("th", { text })))),
       element("tbody", {}, ...rows),

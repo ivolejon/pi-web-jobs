@@ -9,6 +9,7 @@ export type Job = {
   locks: string[];
   status: string;
   startedAt: string | null;
+  endedAt: string | null;
   durationSeconds: number | null;
   nextAt: string | null;
   runId: string | null;
@@ -59,8 +60,32 @@ export function groupJobs(jobs: readonly Job[]): JobGroups {
   return {
     running: running.sort(byName),
     scheduled: scheduled.sort(byName),
-    manual: manual.sort(byName),
+    // A manual job has no schedule to sort by, so the most recently finished run
+    // leads: the list answers "what ran last" before it answers "what exists".
+    manual: manual.sort((left, right) => byLatestFinish(left, right) || byName(left, right)),
   };
+}
+
+/** The finish time of the newest run, oldest receipts lacking `endedAt` included. */
+export function finishedAt(job: Job): string | null {
+  if (job.endedAt !== null && job.endedAt !== undefined) return job.endedAt;
+  if (job.running || job.startedAt === null || job.durationSeconds === null) return null;
+  const start = Date.parse(job.startedAt);
+  if (!Number.isFinite(start)) return null;
+  return new Date(start + job.durationSeconds * 1000).toISOString();
+}
+
+function finishTime(job: Job): number {
+  const value = finishedAt(job);
+  const time = value === null ? Number.NaN : Date.parse(value);
+  return Number.isFinite(time) ? time : Number.NEGATIVE_INFINITY;
+}
+
+function byLatestFinish(left: Job, right: Job): number {
+  const leftTime = finishTime(left);
+  const rightTime = finishTime(right);
+  if (leftTime === rightTime) return 0;
+  return leftTime > rightTime ? -1 : 1;
 }
 
 export function formatTimestamp(value: unknown, locale?: string): string {

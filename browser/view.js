@@ -31,8 +31,33 @@ export function groupJobs(jobs) {
     return {
         running: running.sort(byName),
         scheduled: scheduled.sort(byName),
-        manual: manual.sort(byName),
+        // A manual job has no schedule to sort by, so the most recently finished run
+        // leads: the list answers "what ran last" before it answers "what exists".
+        manual: manual.sort((left, right) => byLatestFinish(left, right) || byName(left, right)),
     };
+}
+/** The finish time of the newest run, oldest receipts lacking `endedAt` included. */
+export function finishedAt(job) {
+    if (job.endedAt !== null && job.endedAt !== undefined)
+        return job.endedAt;
+    if (job.running || job.startedAt === null || job.durationSeconds === null)
+        return null;
+    const start = Date.parse(job.startedAt);
+    if (!Number.isFinite(start))
+        return null;
+    return new Date(start + job.durationSeconds * 1000).toISOString();
+}
+function finishTime(job) {
+    const value = finishedAt(job);
+    const time = value === null ? Number.NaN : Date.parse(value);
+    return Number.isFinite(time) ? time : Number.NEGATIVE_INFINITY;
+}
+function byLatestFinish(left, right) {
+    const leftTime = finishTime(left);
+    const rightTime = finishTime(right);
+    if (leftTime === rightTime)
+        return 0;
+    return leftTime > rightTime ? -1 : 1;
 }
 export function formatTimestamp(value, locale) {
     if (typeof value !== "string")

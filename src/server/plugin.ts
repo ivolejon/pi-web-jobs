@@ -34,6 +34,7 @@ type Receipt = {
   job: string;
   runId: string;
   startedAt: string;
+  endedAt: string | null;
   status: string | undefined;
   durationSeconds: number | null;
   log: string;
@@ -49,6 +50,7 @@ type JobSummary = {
   locks: string[];
   status: string;
   startedAt: string | null;
+  endedAt: string | null;
   durationSeconds: number | null;
   nextAt: string | null;
   runId: string | null;
@@ -192,6 +194,7 @@ async function overview(workspacePath: string, settings: Settings, signal: Abort
       locks: Array.isArray(locks) ? locks.filter((lock): lock is string => typeof lock === "string") : [],
       status,
       startedAt: receipt?.startedAt ?? stringOf(job["startedAt"]),
+      endedAt: receipt?.endedAt ?? null,
       durationSeconds: numeric(receipt?.durationSeconds ?? job["durationSeconds"]),
       nextAt: stringOf(job["nextAt"]),
       runId: receipt?.runId ?? null,
@@ -592,6 +595,7 @@ async function latestReceipt(stateDir: string, name: string): Promise<Receipt | 
       job: name,
       runId: entry.name,
       startedAt,
+      endedAt: stringOf(receipt["endedAt"]),
       status: stringOf(receipt["status"]) ?? undefined,
       durationSeconds: numeric(receipt["durationSeconds"]),
       log: stringOf(receipt["log"]) ?? "output.log",

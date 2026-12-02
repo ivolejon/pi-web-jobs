@@ -8,7 +8,7 @@ what is running now. **Activate** and **Deactivate** control a job's scheduler e
 
 ![The Jobs tab in PI WEB with the log of a nightly job open](https://raw.githubusercontent.com/ivolejon/pi-web-jobs/main/docs/images/jobs-tab-live.png)
 
-*The real tab in PI WEB on a nightly workspace: the active schedule and its last result, two manual jobs, and
+*The real tab in PI WEB on a nightly workspace: the active schedule and its last result, two on-demand jobs, and
 the log of `nightly-gate` with the colours the test runner wrote. The host supplies the theme tokens and the
 button styles.*
 
@@ -167,12 +167,14 @@ Restart the session daemon after a settings change.
 | Schedule state on Linux | The active state of `jobctl-<name>.timer` in the systemd user manager |
 | Schedule state on macOS | Whether `com.jobctl.<name>` is loaded in the user's launchd domain |
 | Running now | The newest receipt under `stateDir/runs/<job>/` whose `status` is `running` |
-| Last | The newest receipt for the job |
+| Last run | The newest receipt for the job: its finish time, then its status and duration. The finish time is the receipt's `endedAt`, or its `startedAt` plus `durationSeconds` for a receipt written before that field existed |
 | Log | The last 64 KiB of the newest run's `output.log`, with ANSI colour sequences drawn as colours |
 | Tab badge | A pulsing dot while any job's latest receipt is `running`; it polls every 1.5 s while running and every 5 s while idle, and stops when the tab strip unmounts |
 | Delete | `jobctl list --json` names the file; the table is removed, `jobctl uninstall` drops the unit, and `runs/<job>/` is removed |
 
-The tab refreshes every two seconds while it is open and when the workspace's files change. The tab-strip
+The tab refreshes every two seconds while it is open and when the workspace's files change. On-demand jobs have
+no schedule to order them by, so the one that finished most recently is listed first and a job that has never
+run comes last. The tab-strip
 badge runs its own small timer, because the host redraws a badge only when it redraws the strip and a job
 finishes without that. The badge is a hint, never a claim: an unreadable overview hides it.
 

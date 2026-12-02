@@ -5,6 +5,7 @@ import {
   formatDuration,
   formatElapsed,
   formatTimestamp,
+  finishedAt,
   groupJobs,
   isOverview,
   OPERATION_PATTERN,
@@ -21,6 +22,7 @@ const job = (name, overrides = {}) => ({
   locks: [],
   status: "never",
   startedAt: null,
+  endedAt: null,
   durationSeconds: null,
   nextAt: null,
   runId: null,
@@ -46,6 +48,42 @@ test("groupJobs separates running, scheduled and manual jobs", () => {
   assert.deepEqual(groups.running.map((entry) => entry.name), ["running-a", "running-z"]);
   assert.deepEqual(groups.scheduled.map((entry) => entry.name), ["running-a", "running-z", "scheduled-a"]);
   assert.deepEqual(groups.manual.map((entry) => entry.name), ["manual-b"]);
+});
+
+test("manual jobs lead with the most recently finished run", () => {
+  const groups = groupJobs([
+    job("never-run"),
+    job("older", { status: "passed", startedAt: "2026-01-02T00:00:00Z", endedAt: "2026-01-02T00:00:10Z" }),
+    job("newest", { status: "passed", startedAt: "2026-01-02T02:00:00Z", endedAt: "2026-01-02T02:00:05Z" }),
+    job("middle", { status: "failed", startedAt: "2026-01-02T01:00:00Z", endedAt: "2026-01-02T01:00:08Z" }),
+  ]);
+  assert.deepEqual(groups.manual.map((entry) => entry.name), ["newest", "middle", "older", "never-run"]);
+});
+
+test("manual jobs with equal or missing finish times fall back to the name", () => {
+  const groups = groupJobs([
+    job("zulu"),
+    job("alpha"),
+    job("bravo", { status: "passed", startedAt: "2026-01-02T00:00:00Z", endedAt: "2026-01-02T00:00:10Z" }),
+    job("charlie", { status: "passed", startedAt: "2026-01-02T00:00:00Z", endedAt: "2026-01-02T00:00:10Z" }),
+  ]);
+  assert.deepEqual(groups.manual.map((entry) => entry.name), ["bravo", "charlie", "alpha", "zulu"]);
+});
+
+test("finishedAt prefers the receipt end time and falls back to start plus duration", () => {
+  assert.equal(finishedAt(job("a")), null);
+  assert.equal(
+    finishedAt(job("a", { status: "passed", startedAt: "2026-01-02T00:00:00Z", endedAt: "2026-01-02T00:00:10Z" })),
+    "2026-01-02T00:00:10Z",
+  );
+  assert.equal(
+    finishedAt(job("a", { status: "passed", startedAt: "2026-01-02T00:00:00Z", durationSeconds: 12.5 })),
+    "2026-01-02T00:00:12.500Z",
+  );
+  assert.equal(
+    finishedAt(job("a", { status: "running", running: true, startedAt: "2026-01-02T00:00:00Z", durationSeconds: 0 })),
+    null,
+  );
 });
 
 test("format helpers render times, durations and absent values", () => {
