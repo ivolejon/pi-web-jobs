@@ -4,8 +4,17 @@ import type {
   StylesheetIntegrationCapabilityV1,
   WorkspacePanelContextV5,
 } from "@jmfederico/pi-web/plugin-api";
-import { formatElapsed, formatTimestamp, groupJobs, isOverview, scheduleStateText, statusText, OPERATIONS } from "./view.js";
-import type { Job, Overview } from "./view.js";
+import {
+  ansiSegments,
+  formatElapsed,
+  formatTimestamp,
+  groupJobs,
+  isOverview,
+  scheduleStateText,
+  statusText,
+  OPERATIONS,
+} from "./view.js";
+import type { AnsiColor, AnsiNamedColor, AnsiSegment, Job, Overview } from "./view.js";
 
 const REFRESH_MS = 2000;
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -38,6 +47,30 @@ type ButtonOptions = {
 
 type Child = Node | string | number | null | undefined;
 
+/**
+ * ANSI colours mapped onto the host's theme tokens. The fallbacks match PI WEB's
+ * light theme, so a theme that omits them still reads; a run keeps its hue in
+ * every theme, which matters more in a log than terminal fidelity.
+ */
+const ANSI_PALETTE: Record<AnsiNamedColor, string> = {
+  black: "var(--pi-muted, #5f586a)",
+  gray: "var(--pi-dim, #766f7e)",
+  red: "var(--pi-danger, #b51d49)",
+  green: "var(--pi-success, #008c82)",
+  yellow: "var(--pi-warning, #b05f00)",
+  blue: "var(--pi-thinking, #4f83b3)",
+  magenta: "var(--pi-purple, var(--pi-accent, #6430d8))",
+  cyan: "var(--pi-tool, #238c86)",
+  white: "var(--pi-text-bright, var(--pi-text, currentColor))",
+};
+
+/** A log colour as a CSS value: a theme token, or a 24-bit sequence as given. */
+function cssColor(color: AnsiColor): string {
+  if (typeof color === "string") return ANSI_PALETTE[color];
+  const [red, green, blue] = color.rgb;
+  return `rgb(${red} ${green} ${blue})`;
+}
+
 const style = `
   :host { display: block; height: 100%; overflow: auto; }
   .jobs { display: flex; flex-direction: column; gap: 18px; padding: 16px; max-width: 1100px; }
@@ -65,7 +98,12 @@ const style = `
   .notice { margin: 0; }
   .error { border: 1px solid color-mix(in srgb, var(--pi-danger, #c33) 45%, transparent); border-radius: 8px; padding: 10px 12px; }
   .error p { margin: 6px 0 0; }
-  pre { margin: 0; padding: 10px; border-radius: 8px; background: color-mix(in srgb, currentColor 7%, transparent); max-height: 340px; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: .8rem; }
+  pre { margin: 0; padding: 10px; border-radius: 8px; background: color-mix(in srgb, currentColor 7%, transparent); max-height: 340px; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: .8rem; font-family: var(--pi-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace); line-height: 1.45; tab-size: 4; }
+  .ansi-bold { font-weight: 600; }
+  .ansi-dim { opacity: .7; }
+  .ansi-italic { font-style: italic; }
+  .ansi-underline { text-decoration: underline; }
+  .ansi-inverse { background: var(--pi-text); color: var(--pi-bg); }
   .status-icon { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
   .status-passed { color: var(--pi-success, var(--pi-accent, #6d4aff)); }
   .status-failed, .status-timed_out, .status-start_failed { color: var(--pi-danger, var(--pi-error, #c0392b)); }
@@ -115,6 +153,7 @@ class JobsPanel extends HTMLElement {
   #busy = new Set<string>();
   #log: LogState | undefined;
   #logPre: HTMLElement | undefined;
+  #logView: { content: string; body: HTMLElement } | undefined;
   #logToken = 0;
   #forceLogBottom = false;
 
@@ -529,7 +568,13 @@ class JobsPanel extends HTMLElement {
     } else if (log.error !== undefined) {
       body = element("p", { class: "error", text: log.error });
     } else {
-      pre = element("pre", { text: log.content === "" ? "(no output)" : log.content ?? "" });
+      const content = log.content ?? "";
+      if (this.#logView?.content === content) {
+        pre = this.#logView.body;
+      } else {
+        pre = logBody(content === "" ? "(no output)" : content);
+        this.#logView = { content, body: pre };
+      }
       body = pre;
     }
     view.append(element("section", {},
@@ -539,6 +584,7 @@ class JobsPanel extends HTMLElement {
           this.#logToken += 1;
           this.#log = undefined;
           this.#logPre = undefined;
+          this.#logView = undefined;
           this.#forceLogBottom = false;
           this.#storeLog(undefined);
           this.#render();
@@ -548,6 +594,35 @@ class JobsPanel extends HTMLElement {
     ));
     return pre;
   }
+}
+
+/**
+ * Builds the log body. The host keeps `jobctl`'s log byte for byte, so a job
+ * that colours its output leaves SGR sequences in it; drawing them keeps the
+ * colour and drops the literal escapes.
+ */
+function logBody(content: string): HTMLElement {
+  const pre = element("pre", { class: "log" });
+  for (const segment of ansiSegments(content)) pre.append(ansiSpan(segment));
+  return pre;
+}
+
+function ansiSpan(segment: AnsiSegment): HTMLElement {
+  const span = document.createElement("span");
+  span.textContent = segment.text;
+  const { color, background, bold, dim, italic, underline, inverse } = segment.style;
+  if (color !== undefined) span.style.color = cssColor(color);
+  if (background !== undefined) {
+    span.style.backgroundColor = `color-mix(in srgb, ${cssColor(background)} 22%, transparent)`;
+  }
+  const classes: string[] = [];
+  if (bold === true) classes.push("ansi-bold");
+  if (dim === true) classes.push("ansi-dim");
+  if (italic === true) classes.push("ansi-italic");
+  if (underline === true) classes.push("ansi-underline");
+  if (inverse === true) classes.push("ansi-inverse");
+  if (classes.length > 0) span.className = classes.join(" ");
+  return span;
 }
 
 function statusIcon(job: Job): SVGSVGElement {

@@ -126,7 +126,7 @@ Restart the session daemon after a settings change.
 | Schedule state on macOS | Whether `com.jobctl.<name>` is loaded in the user's launchd domain |
 | Running now | The newest receipt under `stateDir/runs/<job>/` whose `status` is `running` |
 | Last | The newest receipt for the job |
-| Log | The last 64 KiB of the newest run's `output.log` |
+| Log | The last 64 KiB of the newest run's `output.log`, with ANSI colour sequences drawn as colours |
 | Tab badge | A pulsing dot while any job's latest receipt is `running`; it polls every 1.5 s while running and every 5 s while idle, and stops when the tab strip unmounts |
 | Delete | `jobctl list --json` names the file; the table is removed, `jobctl uninstall` drops the unit, and `runs/<job>/` is removed |
 
@@ -146,6 +146,14 @@ light, dark or paper theme.
 
 The open log is remembered per workspace in session storage. After a page reload it reopens and scrolls to the
 bottom. A refresh keeps your scroll position unless you were already at the bottom.
+
+The log keeps the program's colours. `jobctl` writes the job's output unchanged, so a program that thinks it is
+on a terminal leaves SGR escape sequences in `output.log`; the panel reads them into styled runs instead of
+showing them literally. The colours come from the PI WEB theme tokens, so they follow the selected theme: red is
+`--pi-danger`, green `--pi-success`, yellow `--pi-warning`, blue `--pi-thinking`, cyan `--pi-tool`, magenta
+`--pi-purple` and grey `--pi-dim`. Bold, dim, italic, underline and reverse video are drawn too, and a
+256-colour or 24-bit sequence uses the colour it names. Cursor movement, window titles and other non-colour
+sequences carry no meaning here and are dropped, and a progress bar's carriage returns become line breaks.
 
 **Activate** runs `jobctl install NAME` with every config file and the configured state directory.
 **Deactivate** runs `jobctl uninstall NAME`. Both operations use jobctl's ownership checks and show its diagnostic

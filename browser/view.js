@@ -89,6 +89,221 @@ export function scheduleStateText(job) {
         default: return "-";
     }
 }
+const SGR_NAMES = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"];
+/** C0 controls other than ESC, LF and TAB; the panel never draws these. */
+const CONTROL_NOISE = /[\u0000-\u0008\u000b-\u001a\u001c-\u001f\u007f]/gu;
+const ESC = "\u001b";
+/**
+ * Splits a log into runs of styled text, so the panel can draw colours instead
+ * of the escape sequences a program left behind when it thought it was on a
+ * terminal. Cursor movement and title changes carry no meaning in a static log
+ * view, so only SGR (`…m`) changes a run's style.
+ */
+export function ansiSegments(text) {
+    const source = text.replace(/\r\n?/gu, "\n");
+    const segments = [];
+    let style = {};
+    let start = 0;
+    let index = 0;
+    const emit = (end) => {
+        const run = source.slice(start, end).replace(CONTROL_NOISE, "");
+        if (run !== "")
+            segments.push({ text: run, style });
+    };
+    while (index < source.length) {
+        if (source[index] !== ESC) {
+            index += 1;
+            continue;
+        }
+        emit(index);
+        const escape = readEscape(source, index);
+        if (escape.sgr !== undefined)
+            style = applySgr(style, escape.sgr);
+        index = escape.end;
+        start = index;
+    }
+    emit(source.length);
+    return segments;
+}
+function readEscape(source, start) {
+    const kind = source[start + 1];
+    if (kind === "[") {
+        let index = start + 2;
+        while (index < source.length && !isFinalByte(source[index] ?? ""))
+            index += 1;
+        if (index >= source.length)
+            return { end: source.length };
+        const sgr = source[index] === "m" ? source.slice(start + 2, index) : undefined;
+        return { end: index + 1, sgr };
+    }
+    if (kind === "]") {
+        let index = start + 2;
+        while (index < source.length) {
+            if (source[index] === "\u0007")
+                return { end: index + 1 };
+            if (source[index] === ESC && source[index + 1] === "\\")
+                return { end: index + 2 };
+            index += 1;
+        }
+        return { end: source.length };
+    }
+    return { end: Math.min(start + 2, source.length) };
+}
+function isFinalByte(char) {
+    const code = char.charCodeAt(0);
+    return code >= 0x40 && code <= 0x7e;
+}
+function applySgr(style, params) {
+    const next = { ...style };
+    const groups = params === "" ? ["0"] : params.split(";");
+    const paint = (color, background) => {
+        if (background)
+            next.background = color;
+        else
+            next.color = color;
+    };
+    for (let index = 0; index < groups.length; index += 1) {
+        const parts = (groups[index] ?? "").split(":");
+        const head = parts[0] ?? "";
+        const code = head === "" ? 0 : sgrNumber(head);
+        if (code === undefined)
+            continue;
+        if (code === 38 || code === 48) {
+            const extended = extendedColor(groups, index, parts);
+            if (extended.color !== undefined)
+                paint(extended.color, code === 48);
+            index = extended.next;
+            continue;
+        }
+        const named = namedColor(code);
+        if (named !== undefined) {
+            paint(named.color, named.background);
+            continue;
+        }
+        switch (code) {
+            case 0:
+                delete next.color;
+                delete next.background;
+                delete next.bold;
+                delete next.dim;
+                delete next.italic;
+                delete next.underline;
+                delete next.inverse;
+                break;
+            case 1:
+                next.bold = true;
+                break;
+            case 2:
+                next.dim = true;
+                break;
+            case 3:
+                next.italic = true;
+                break;
+            case 4:
+                next.underline = true;
+                break;
+            case 7:
+                next.inverse = true;
+                break;
+            case 21:
+            case 22:
+                delete next.bold;
+                delete next.dim;
+                break;
+            case 23:
+                delete next.italic;
+                break;
+            case 24:
+                delete next.underline;
+                break;
+            case 27:
+                delete next.inverse;
+                break;
+            case 39:
+                delete next.color;
+                break;
+            case 49:
+                delete next.background;
+                break;
+            default: break;
+        }
+    }
+    return next;
+}
+function namedColor(code) {
+    if (code >= 30 && code <= 37)
+        return { color: SGR_NAMES[code - 30] ?? "white", background: false };
+    if (code >= 90 && code <= 97)
+        return { color: brightName(code - 90), background: false };
+    if (code >= 40 && code <= 47)
+        return { color: SGR_NAMES[code - 40] ?? "white", background: true };
+    if (code >= 100 && code <= 107)
+        return { color: brightName(code - 100), background: true };
+    return undefined;
+}
+function brightName(index) {
+    return index === 0 ? "gray" : SGR_NAMES[index] ?? "white";
+}
+function extendedColor(groups, index, parts) {
+    const colon = parts.slice(1).filter((part) => part !== "");
+    if (colon.length > 0) {
+        const mode = sgrNumber(colon[0] ?? "");
+        if (mode === 5)
+            return { color: indexedColor(sgrNumber(colon[1] ?? "")), next: index };
+        if (mode === 2) {
+            const channels = colon.slice(1).slice(-3);
+            return {
+                color: rgbColor(sgrNumber(channels[0] ?? ""), sgrNumber(channels[1] ?? ""), sgrNumber(channels[2] ?? "")),
+                next: index,
+            };
+        }
+        return { next: index };
+    }
+    const mode = sgrNumber(groups[index + 1] ?? "");
+    if (mode === 5) {
+        return { color: indexedColor(sgrNumber(groups[index + 2] ?? "")), next: Math.min(index + 2, groups.length - 1) };
+    }
+    if (mode === 2) {
+        const end = Math.min(index + 4, groups.length - 1);
+        return {
+            color: rgbColor(sgrNumber(groups[index + 2] ?? ""), sgrNumber(groups[index + 3] ?? ""), sgrNumber(groups[index + 4] ?? "")),
+            next: end,
+        };
+    }
+    return { next: index };
+}
+/** The xterm 256-colour palette: 16 named colours, a 6x6x6 cube, then a grey ramp. */
+function indexedColor(value) {
+    if (value === undefined || value < 0 || value > 255)
+        return undefined;
+    if (value < 8)
+        return SGR_NAMES[value] ?? "white";
+    if (value < 16)
+        return brightName(value - 8);
+    if (value < 232) {
+        const cube = value - 16;
+        const level = (size) => {
+            const step = Math.floor(cube / size) % 6;
+            return step === 0 ? 0 : 55 + step * 40;
+        };
+        return { rgb: [level(36), level(6), level(1)] };
+    }
+    const gray = 8 + (value - 232) * 10;
+    return { rgb: [gray, gray, gray] };
+}
+function rgbColor(red, green, blue) {
+    if (red === undefined || green === undefined || blue === undefined)
+        return undefined;
+    return { rgb: [channel(red), channel(green), channel(blue)] };
+}
+function channel(value) {
+    return Math.min(255, Math.max(0, Math.round(value)));
+}
+function sgrNumber(value) {
+    if (value === undefined || !/^[0-9]+$/u.test(value))
+        return undefined;
+    return Number(value);
+}
 export function isOverview(value) {
     if (value === null || typeof value !== "object" || Array.isArray(value))
         return false;
