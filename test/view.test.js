@@ -5,6 +5,7 @@ import {
   formatDuration,
   formatElapsed,
   formatTimestamp,
+  finishedAt,
   groupJobs,
   isOverview,
   OPERATION_PATTERN,
@@ -21,6 +22,7 @@ const job = (name, overrides = {}) => ({
   locks: [],
   status: "never",
   startedAt: null,
+  endedAt: null,
   durationSeconds: null,
   nextAt: null,
   runId: null,
@@ -36,16 +38,56 @@ test("every operation name satisfies the host's operation rule", () => {
   assert.equal(OPERATION_PATTERN.test("activateSchedule"), false);
 });
 
-test("groupJobs separates running, scheduled and manual jobs", () => {
+test("groupJobs separates scheduled and on-demand jobs", () => {
   const groups = groupJobs([
     job("manual-b"),
     job("running-z", { running: true, schedule: "daily 03:00", scheduleState: "active" }),
     job("scheduled-a", { schedule: "daily 02:00", scheduleState: "inactive" }),
     job("running-a", { running: true, schedule: "daily 01:00", scheduleState: "active" }),
+    job("running-manual", { running: true, status: "running", startedAt: "2026-01-02T00:00:00Z" }),
   ]);
-  assert.deepEqual(groups.running.map((entry) => entry.name), ["running-a", "running-z"]);
   assert.deepEqual(groups.scheduled.map((entry) => entry.name), ["running-a", "running-z", "scheduled-a"]);
-  assert.deepEqual(groups.manual.map((entry) => entry.name), ["manual-b"]);
+  assert.deepEqual(groups.onDemand.map((entry) => entry.name), ["running-manual", "manual-b"]);
+});
+
+test("on-demand jobs lead with a running job, then the most recently finished run", () => {
+  const groups = groupJobs([
+    job("never-run"),
+    job("older", { status: "passed", startedAt: "2026-01-02T00:00:00Z", endedAt: "2026-01-02T00:00:10Z" }),
+    job("newest", { status: "passed", startedAt: "2026-01-02T02:00:00Z", endedAt: "2026-01-02T02:00:05Z" }),
+    job("middle", { status: "failed", startedAt: "2026-01-02T01:00:00Z", endedAt: "2026-01-02T01:00:08Z" }),
+    job("running", { running: true, status: "running", startedAt: "2026-01-02T03:00:00Z" }),
+  ]);
+  assert.deepEqual(
+    groups.onDemand.map((entry) => entry.name),
+    ["running", "newest", "middle", "older", "never-run"],
+  );
+});
+
+test("on-demand jobs with equal or missing finish times fall back to the name", () => {
+  const groups = groupJobs([
+    job("zulu"),
+    job("alpha"),
+    job("bravo", { status: "passed", startedAt: "2026-01-02T00:00:00Z", endedAt: "2026-01-02T00:00:10Z" }),
+    job("charlie", { status: "passed", startedAt: "2026-01-02T00:00:00Z", endedAt: "2026-01-02T00:00:10Z" }),
+  ]);
+  assert.deepEqual(groups.onDemand.map((entry) => entry.name), ["bravo", "charlie", "alpha", "zulu"]);
+});
+
+test("finishedAt prefers the receipt end time and falls back to start plus duration", () => {
+  assert.equal(finishedAt(job("a")), null);
+  assert.equal(
+    finishedAt(job("a", { status: "passed", startedAt: "2026-01-02T00:00:00Z", endedAt: "2026-01-02T00:00:10Z" })),
+    "2026-01-02T00:00:10Z",
+  );
+  assert.equal(
+    finishedAt(job("a", { status: "passed", startedAt: "2026-01-02T00:00:00Z", durationSeconds: 12.5 })),
+    "2026-01-02T00:00:12.500Z",
+  );
+  assert.equal(
+    finishedAt(job("a", { status: "running", running: true, startedAt: "2026-01-02T00:00:00Z", durationSeconds: 0 })),
+    null,
+  );
 });
 
 test("format helpers render times, durations and absent values", () => {
@@ -60,6 +102,10 @@ test("format helpers render times, durations and absent values", () => {
   assert.equal(formatDuration(125), "2m 5s");
   assert.equal(statusText(job("a", { status: "failed", durationSeconds: 1.5 })), "failed · 1.5s");
   assert.equal(statusText(job("a", { running: true })), "running");
+  assert.equal(
+    statusText(job("a", { running: true, startedAt: "2026-01-02T00:00:00Z" }), Date.parse("2026-01-02T00:02:05Z")),
+    "running · 2m 5s",
+  );
   assert.equal(scheduleStateText(job("a", { scheduleState: "active" })), "Active");
   assert.equal(scheduleStateText(job("a", { scheduleState: "inactive" })), "Inactive");
   assert.equal(scheduleStateText(job("a", { scheduleState: "unknown" })), "Unknown");

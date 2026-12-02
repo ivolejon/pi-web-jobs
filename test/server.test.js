@@ -156,8 +156,35 @@ test("overview merges jobctl jobs with the latest receipt", async (t) => {
   assert.equal(result.jobs[0].running, true);
   assert.equal(result.jobs[0].status, "running");
   assert.equal(result.jobs[0].runId, RUN_ID);
+  assert.equal(result.jobs[0].endedAt, null);
   assert.equal(result.jobs[0].nextAt, "2026-01-03T02:00:00Z");
   assert.deepEqual(result.jobs[0].locks, ["alpha"]);
+});
+
+test("overview reports when the newest run finished", async (t) => {
+  const s = await sandbox(t);
+  const meta = join(s.state, "runs", "alpha", RUN_ID, "meta.json");
+  await writeFile(meta, JSON.stringify({
+    version: 1, job: "alpha", runId: RUN_ID, trigger: "manual", status: "passed",
+    startedAt: "2026-01-02T00:00:00Z", endedAt: "2026-01-02T00:01:42Z", durationSeconds: 102,
+    log: "output.log",
+  }));
+  const result = await s.request("overview");
+  assert.equal(result.jobs[0].status, "passed");
+  assert.equal(result.jobs[0].endedAt, "2026-01-02T00:01:42Z");
+  assert.equal(result.jobs[0].durationSeconds, 102);
+});
+
+test("overview keeps a receipt without endedAt readable", async (t) => {
+  const s = await sandbox(t);
+  const meta = join(s.state, "runs", "alpha", RUN_ID, "meta.json");
+  await writeFile(meta, JSON.stringify({
+    version: 1, job: "alpha", runId: RUN_ID, status: "passed",
+    startedAt: "2026-01-02T00:00:00Z", durationSeconds: 3.5, log: "output.log",
+  }));
+  const result = await s.request("overview");
+  assert.equal(result.jobs[0].endedAt, null);
+  assert.equal(result.jobs[0].durationSeconds, 3.5);
 });
 
 test("overview reports an inactive scheduler timer", async (t) => {

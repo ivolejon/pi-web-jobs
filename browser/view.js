@@ -16,23 +16,51 @@ export const OPERATIONS = {
 /** The host's rule for an operation name. */
 export const OPERATION_PATTERN = /^[a-z][a-z0-9.-]*$/u;
 export function groupJobs(jobs) {
-    const running = [];
     const scheduled = [];
-    const manual = [];
+    const onDemand = [];
     for (const job of jobs) {
-        if (job.running)
-            running.push(job);
         if (job.schedule !== "")
             scheduled.push(job);
-        else if (!job.running)
-            manual.push(job);
+        else
+            onDemand.push(job);
     }
     const byName = (left, right) => left.name.localeCompare(right.name);
     return {
-        running: running.sort(byName),
         scheduled: scheduled.sort(byName),
-        manual: manual.sort(byName),
+        // An on-demand job has no schedule to sort by, so the one running now comes
+        // first, then the most recently finished run; a job that never ran comes
+        // last. The list answers "what ran last" before "what exists".
+        onDemand: onDemand.sort((left, right) => byActivity(left, right) || byName(left, right)),
     };
+}
+/** The finish time of the newest run, oldest receipts lacking `endedAt` included. */
+export function finishedAt(job) {
+    if (job.endedAt !== null && job.endedAt !== undefined)
+        return job.endedAt;
+    if (job.running || job.startedAt === null || job.durationSeconds === null)
+        return null;
+    const start = Date.parse(job.startedAt);
+    if (!Number.isFinite(start))
+        return null;
+    return new Date(start + job.durationSeconds * 1000).toISOString();
+}
+function finishTime(job) {
+    const value = finishedAt(job);
+    const time = value === null ? Number.NaN : Date.parse(value);
+    return Number.isFinite(time) ? time : Number.NEGATIVE_INFINITY;
+}
+/** Running first, then the newest finish, then jobs that never ran. */
+function byActivity(left, right) {
+    if (left.running !== right.running)
+        return left.running ? -1 : 1;
+    return byLatestFinish(left, right);
+}
+function byLatestFinish(left, right) {
+    const leftTime = finishTime(left);
+    const rightTime = finishTime(right);
+    if (leftTime === rightTime)
+        return 0;
+    return leftTime > rightTime ? -1 : 1;
 }
 export function formatTimestamp(value, locale) {
     if (typeof value !== "string")
@@ -73,9 +101,10 @@ export function formatDuration(value) {
     minutes %= 60;
     return `${hours}h ${minutes}m`;
 }
-export function statusText(job) {
-    if (job.running)
-        return "running";
+export function statusText(job, now = Date.now()) {
+    if (job.running) {
+        return job.startedAt === null ? "running" : `running · ${formatElapsed(job.startedAt, now)}`;
+    }
     if (job.durationSeconds !== null && job.durationSeconds !== undefined) {
         return `${job.status} · ${formatDuration(job.durationSeconds)}`;
     }
