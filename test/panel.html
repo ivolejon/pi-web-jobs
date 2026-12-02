@@ -144,12 +144,17 @@
     };
 
     const log = [
-      "nightly gate: testing a8471736",
+      "\u001b[1mnightly gate\u001b[22m: testing a8471736",
       "nightly gate: previous record: nightly/gate-2026-11-27",
       "nightly gate: decision: run",
-      "nightly gate: round: 20261127T155422Z-a8471736",
-      ...Array.from({ length: 70 }, (_, index) => `  ok ${index + 1} - a test case passed`),
-      "--- PASS: the whole suite",
+      ...Array.from({ length: 62 }, (_, index) => `  \u001b[32m✓\u001b[39m src/features/suite-${index + 1}.test.ts \u001b[2m(\u001b[22m\u001b[2m4 tests\u001b[22m\u001b[2m)\u001b[22m \u001b[33m${7 + index}\u001b[39m\u001b[2mms\u001b[22m`),
+      "\u001b[31m✕\u001b[39m src/features/notifications/selectors.test.ts \u001b[2m(\u001b[22m\u001b[2m6 tests\u001b[22m\u001b[2m | \u001b[22m\u001b[31m1 failed\u001b[39m\u001b[2m)\u001b[22m \u001b[33m24\u001b[39m\u001b[2mms\u001b[22m",
+      "  \u001b[1m\u001b[31mAssertionError\u001b[39m\u001b[22m: expected 2 to be 3",
+      "  \u001b[2mat selectors.test.ts:42:19\u001b[22m",
+      "  \u001b[2mexpected\u001b[22m \u001b[32m2\u001b[39m \u001b[2mto be\u001b[22m \u001b[31m3\u001b[39m",
+      "\u001b[2mTest Files\u001b[22m  \u001b[31m1 failed\u001b[39m \u001b[2m(\u001b[22m\u001b[31m1\u001b[39m\u001b[2m)\u001b[22m",
+      "     \u001b[2mTests\u001b[22m  \u001b[31m1 failed\u001b[39m\u001b[2m | \u001b[22m\u001b[32m496 passed\u001b[39m \u001b[2m(\u001b[22m\u001b[32m497\u001b[39m\u001b[2m)\u001b[22m",
+      "\u001b[2m  Duration\u001b[22m  1m 42s",
       "done",
     ].join("\n");
 

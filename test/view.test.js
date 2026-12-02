@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  ansiSegments,
   formatDuration,
   formatElapsed,
   formatTimestamp,
@@ -62,6 +63,58 @@ test("format helpers render times, durations and absent values", () => {
   assert.equal(scheduleStateText(job("a", { scheduleState: "active" })), "Active");
   assert.equal(scheduleStateText(job("a", { scheduleState: "inactive" })), "Inactive");
   assert.equal(scheduleStateText(job("a", { scheduleState: "unknown" })), "Unknown");
+});
+
+test("ansiSegments turns SGR sequences into styled runs", () => {
+  assert.deepEqual(ansiSegments("plain text"), [{ text: "plain text", style: {} }]);
+  assert.deepEqual(ansiSegments(""), []);
+
+  assert.deepEqual(ansiSegments("\u001b[32m\u001b[39m src/button.test.tsx \u001b[2m(\u001b[22m 9 tests"), [
+    { text: " src/button.test.tsx ", style: {} },
+    { text: "(", style: { dim: true } },
+    { text: " 9 tests", style: {} },
+  ]);
+  assert.deepEqual(ansiSegments("\u001b[32mok\u001b[39m done"), [
+    { text: "ok", style: { color: "green" } },
+    { text: " done", style: {} },
+  ]);
+});
+
+test("ansiSegments keeps combined attributes and drops them again", () => {
+  const segments = ansiSegments("\u001b[1;31;4mfail\u001b[0m ok");
+  assert.deepEqual(segments.at(-1), { text: " ok", style: {} });
+  assert.deepEqual(segments.at(-2), { text: "fail", style: { bold: true, underline: true, color: "red" } });
+
+  const cleared = ansiSegments("\u001b[1;31mbold red\u001b[22;39m plain");
+  assert.deepEqual(cleared.at(-1), { text: " plain", style: {} });
+
+  assert.deepEqual(ansiSegments("\u001b[7minverse\u001b[27m").at(-1), { text: "inverse", style: { inverse: true } });
+  assert.deepEqual(ansiSegments("\u001b[3;2mdim italic\u001b[23;24m").at(-1), { text: "dim italic", style: { dim: true, italic: true } });
+});
+
+test("ansiSegments separates bright black from black", () => {
+  assert.deepEqual(ansiSegments("\u001b[30mtext").at(-1)?.style, { color: "black" });
+  assert.deepEqual(ansiSegments("\u001b[90mtext").at(-1)?.style, { color: "gray" });
+  assert.deepEqual(ansiSegments("\u001b[92mtext").at(-1)?.style, { color: "green" });
+  assert.deepEqual(ansiSegments("\u001b[97mtext").at(-1)?.style, { color: "white" });
+});
+
+test("ansiSegments reads background and extended colours", () => {
+  assert.deepEqual(ansiSegments("\u001b[41mwarn\u001b[49m").at(-1)?.style, { background: "red" });
+  assert.deepEqual(ansiSegments("\u001b[44mwarn").at(-1)?.style, { background: "blue" });
+  assert.deepEqual(ansiSegments("\u001b[38;5;196mred").at(-1)?.style, { color: { rgb: [255, 0, 0] } });
+  assert.deepEqual(ansiSegments("\u001b[38;5;244mgrey").at(-1)?.style, { color: { rgb: [128, 128, 128] } });
+  assert.deepEqual(ansiSegments("\u001b[38;2;18;52;86mblue").at(-1)?.style, { color: { rgb: [18, 52, 86] } });
+  assert.deepEqual(ansiSegments("\u001b[48;5;21mfill").at(-1)?.style, { background: { rgb: [0, 0, 255] } });
+  assert.deepEqual(ansiSegments("\u001b[38:2::1:2:3mcolon").at(-1)?.style, { color: { rgb: [1, 2, 3] } });
+});
+
+test("ansiSegments drops cursor, title and carriage-return noise", () => {
+  assert.deepEqual(ansiSegments("\u001b[2K\u001b[1Gready"), [{ text: "ready", style: {} }]);
+  assert.deepEqual(ansiSegments("\u001b]0;title\u0007text"), [{ text: "text", style: {} }]);
+  assert.deepEqual(ansiSegments("one\r\ntwo\rthree"), [{ text: "one\ntwo\nthree", style: {} }]);
+  assert.deepEqual(ansiSegments("bell\u0007back\bspace\u007f"), [{ text: "bellbackspace", style: {} }]);
+  assert.deepEqual(ansiSegments("\u001b[38;5mbroken"), [{ text: "broken", style: {} }]);
 });
 
 test("isOverview accepts the server shape and rejects malformed responses", () => {
