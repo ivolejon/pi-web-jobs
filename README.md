@@ -4,38 +4,50 @@
 
 A PI WEB tab that shows the selected workspace's `jobctl` jobs: which schedules are active, what ran last, and
 what is running now. **Activate** and **Deactivate** control a job's scheduler entry, **Run** starts a job,
-**Stop** ends a running job, and **Log** shows the tail of its output.
+**Stop** ends a running job, **Log** shows the tail of its output, and **Delete** removes the job for good.
 
-![The Jobs tab in PI WEB while a job runs](https://raw.githubusercontent.com/ivolejon/pi-web-jobs/main/docs/images/jobs-tab-live.png)
+![The Jobs tab in PI WEB with the log of a nightly job open](https://raw.githubusercontent.com/ivolejon/pi-web-jobs/main/docs/images/jobs-tab-live.png)
 
-*The real tab in PI WEB while `architecture-tests` runs: the pulsing dot beside the label, both config files it
-read, the running job, and a scheduled job with its next run. The host supplies the theme tokens and the button
-styles.*
+*The real tab in PI WEB on a nightly workspace: the active schedule and its last result, two manual jobs, and
+the log of `nightly-gate` with the colours the test runner wrote. The host supplies the theme tokens and the
+button styles.*
 
-## Why this tab
+## Why it is good
 
-`jobctl` already keeps the schedule in the workspace's `jobs.toml` and the runs in its state directory. This
-tab puts the two beside each other:
+- **The schedule and its result sit together.** `jobctl` keeps the schedule in the workspace's `jobs.toml` and
+  the runs in its state directory. The tab shows whether each scheduler entry is active, when it next runs, and
+  what happened last, in one row instead of three commands.
+- **The log keeps its colours.** `jobctl` writes a job's output unchanged, so a program that thinks it is on a
+  terminal leaves SGR escape sequences in `output.log`. The panel reads them into styled runs, so a test
+  runner's green ticks and red failures look the way they were written instead of `[32m…[39m`.
+- **Actions go through `jobctl`.** **Run** and **Stop**, **Activate** and **Deactivate**, and **Delete** all
+  call the same binary a scheduled run does, so a manual run takes the same locks, timeout, receipt and log as
+  a nightly one.
+- **Running now is drawn from receipts, not from guesses.** The tab shows the jobs whose latest receipt still
+  says `running`, with how long they have been running, and the **Jobs** label carries a pulsing dot while any
+  job runs.
+- **A local config file is read beside the shared one.** `jobs.local.toml` may restate a job that `jobs.toml`
+  defines, and the header lists every file it read, so a job is never shown without saying where it came from.
+- **Delete removes the whole job.** The definition leaves the config file that holds it, the scheduler unit is
+  uninstalled, and the run history is removed. The browser's own confirm dialog asks once, because the
+  definition is a file in the repository.
+- **Nothing else to run.** It adds a tab to PI WEB, with no database and no extra service. `jobctl` stays the
+  only thing it talks to.
 
-- **Scheduled** shows whether each scheduler entry is active, its next run when active, and its last result.
-- **Activate** installs and starts the scheduler entry through `jobctl install`.
-- **Deactivate** stops and removes the scheduler entry through `jobctl uninstall`.
-- **Running now** shows the jobs whose latest receipt says `running`, with how long they have been running.
-- **Run** and **Stop** go through `jobctl`, so a manual run takes the same locks, timeout, receipt and log as a
-  scheduled one.
-- **Log** reads the latest run's `output.log` without leaving the tab.
-- The **Jobs** tab carries a pulsing dot while jobs run, so a long job is visible without opening the panel.
+## How it works
 
-**Delete** removes a job for good: its definition from the config file that holds it, its scheduler unit, and
-its run history. The browser's own confirm dialog asks once before anything happens, because the definition is a
-file in the repository. A definition that is an inline `jobs.<name> = { … }` rather than a `[jobs.<name>]` table
-is refused, since rewriting it correctly needs a TOML writer this plugin does not have. A running job must be
-stopped first.
+```
+jobs.toml, jobs.local.toml ──► jobctl list --json ───┐
+                                                     ├──► overview ──► Jobs tab (refresh every 2 s)
+stateDir/runs/<job>/<run>/meta.json ─────────────────┘
 
-A workspace may also carry a `jobs.local.toml` beside `jobs.toml`. The panel reads both, in that order, and
-hands both to `jobctl`, which lets the local file restate a job the shared file defines. The header lists
-every file it read, so a job is never shown without saying where it came from. The same pairing is what
-`jobctl install` pins into the scheduler unit, so a scheduled run reads the same files as the panel.
+Run, Stop, Activate, Deactivate, Delete ──► jobctl <verb> NAME ──► receipt and log on disk
+Log ─────────────────────────────────────► tail of runs/<job>/<latest run>/output.log
+```
+
+The plugin is one browser entry plus one server module. The browser entry asks the server peer for an overview
+and for a log; the server reads `jobctl` and the state directory. Neither side keeps state of its own, so the
+tab always reports what is on disk.
 
 ## Requirements
 
@@ -78,15 +90,45 @@ pi install git:github.com/ivolejon/pi-web-jobs
 systemctl --user restart pi-web-sessiond
 ```
 
-For local development, link a clone instead:
+### Local development
+
+Clone the repository, build it, and link it as a local PI WEB plugin:
 
 ```bash
 git clone https://github.com/ivolejon/pi-web-jobs.git
-ln -sfn "$(pwd)/pi-web-jobs" ~/.pi-web/plugins/jobs
+cd pi-web-jobs
+npm install
+npm run build
+ln -sfn "$(pwd)" ~/.pi-web/plugins/jobs
 ```
 
-Then reload the browser and enable **Jobs** under **Settings → PI WEB plugins** if it is not enabled by
-default. On a machine where `PI_WEB_DATA_DIR` is set, link into `$PI_WEB_DATA_DIR/plugins` instead.
+Then reload the browser, restart the session daemon once, and enable **Jobs** under
+**Settings → PI WEB plugins** if it is not enabled by default. The linked clone wins over an installed package.
+On a machine where `PI_WEB_DATA_DIR` is set, link into `$PI_WEB_DATA_DIR/plugins` instead.
+
+`npm run check` type-checks without writing, and `npm test` builds and runs the suite.
+
+### Update
+
+```bash
+pi update npm:pi-web-jobs
+systemctl --user restart pi-web-sessiond
+```
+
+Or update it under **Settings → Pi packages**. The daemon restart is required even when only a browser file
+changed: the host serves the revision the daemon activated, and the tab is withheld until the two agree.
+Reload the browser afterwards. A symlinked development clone is updated with `git pull`, `npm run build`, and
+the same restart.
+
+### Remove
+
+```bash
+pi remove npm:pi-web-jobs
+systemctl --user restart pi-web-sessiond
+```
+
+Reload the browser page. Settings → PI WEB plugins can also disable the tab without removing the package. If
+you linked a development clone, delete that symlink.
 
 ## Settings
 
@@ -116,7 +158,7 @@ The plugin reads machine-global settings. In the PI WEB configuration (`$PI_WEB_
 
 Restart the session daemon after a settings change.
 
-## Behavior
+## What it does
 
 | Section | Source |
 | --- | --- |
@@ -170,6 +212,12 @@ gone, is reported instead of being signaled.
 
 Disabled jobs can still be run manually, as in jobctl.
 
+**Delete** removes a job for good: its definition from the config file that holds it, its scheduler unit, and its
+run history. The browser's own confirm dialog asks once before anything happens, because the definition is a
+file in the repository. A definition that is an inline `jobs.<name> = { … }` rather than a `[jobs.<name>]` table
+is refused, since rewriting it correctly needs a TOML writer this plugin does not have. A running job must be
+stopped first.
+
 ## Limits
 
 - Schedule state is **Unknown** if the plugin cannot query the systemd user manager or the launchd user domain.
@@ -184,25 +232,80 @@ Disabled jobs can still be run manually, as in jobctl.
   as a diff in git; when it is `jobs.local.toml`, nothing else changes.
 - **Delete** removes `stateDir/runs/<job>/`, so the job's log and receipts are gone. Lock files are left alone.
 
-## Development
+## Files
 
-The source is TypeScript in `src/`. `src/browser/` compiles to `browser/` and `src/server/` compiles to
-`server/`, each with its own `tsconfig`, so the browser entry cannot reach Node globals and the server entry
-cannot reach the DOM.
+| File | Role |
+| --- | --- |
+| `package.json` | the `piWeb.plugins` entry that PI WEB discovers |
+| `src/browser/pi-web-plugin.ts` | contributions: the Jobs workspace panel |
+| `src/browser/jobs-panel.ts` | the panel element: overview, tables, actions, log view |
+| `src/browser/view.ts` | pure helpers for grouping, formatting, response validation and ANSI parsing |
+| `src/browser/jobs-activity.ts` | the tab badge that pulses while a job runs |
+| `src/browser/jobs-badge.css` | drops the host's badge pill for the Jobs badge |
+| `src/server/plugin.ts` | the peer that reads `jobctl` and the state directory |
+| `tsconfig.json`, `tsconfig.browser.json`, `tsconfig.server.json` | strict builds for the shared, browser and server code |
+| `browser/`, `server/` | generated by `tsc` and committed: everything the host serves |
+| `docs/images/` | the screenshots used by this README |
+| `test/` | the `node:test` suite and the panel preview |
+| `.github/workflows/test.yml` | the suite on every push to `main` and every pull request |
+| `.github/workflows/publish.yml` | tests and publishes a GitHub Release to npm, with provenance |
+
+The browser entry is `browser/pi-web-plugin.js`; the server entry is `server/plugin.js`. The package is limited
+to those two directories, the README and the license.
+
+## Publishing
+
+Publishing runs in GitHub Actions: `.github/workflows/publish.yml` tests, checks that the committed build
+matches `src/`, packs one tarball, uploads it as the `pi-web-jobs` Actions artifact, and publishes that exact
+file on a published GitHub Release, with provenance. The workflow refuses a release whose tag is not
+`v<package.json version>` and a version that is already on npm.
+
+The package is published on npm as `pi-web-jobs`, unscoped and public, and the community directory finds it
+through the `pi-web.dev-plugin` keyword. Treat any `npm publish` on a workstation as a bootstrap or an
+emergency, not the normal release path.
+
+### Release a version
+
+```bash
+npm version patch        # or minor / major; commits the bump and creates the vX.Y.Z tag
+git push --follow-tags
+gh release create "v$(node -p "require('./package.json').version")" --generate-notes
+```
+
+A manual **Run workflow** on the Publish workflow skips the tag check, for a retry.
+
+### Trusted publishing
+
+npm trusted publishing supplies the credential: the workflow asks for `id-token: write` and publishes through
+OIDC, so no long-lived token is stored. If the repository secret `NPM_TOKEN` exists the workflow uses it
+instead, which keeps an older setup working. Once the OIDC publish succeeds, remove the secret and restrict
+token access under **Settings → Publishing access**.
+
+After the run, check `npm view pi-web-jobs version` and the provenance badge on npm. Installations update with:
+
+```bash
+pi update npm:pi-web-jobs
+```
+
+Every update, browser-only or not, needs a session-daemon restart before the tab loads again.
+
+## Tests
+
+`npm test` compiles `src/` to `browser/` and `server/` and then runs the suite, so a test never passes against a
+stale build. `npm run check` type-checks both runtimes without writing.
 
 ```bash
 npm install
-npm run build   # compile src/ into browser/ and server/
-npm run check   # type-check both runtimes without emitting
-npm test        # build, then run the node:test suite against the compiled output
+npm test
 ```
 
 The tests use `node:test` and fake `jobctl` and scheduler binaries. They cover schedule state and activation,
 the server's overview, run, stop and log requests, the missing binary and old-version paths, response validation,
-and the view helpers. No third-party runtime dependency is needed.
+and the view helpers, including the ANSI parser. No third-party runtime dependency is needed, for the tests or
+for the plugin.
 
-`test/panel.html` is a preview with sample data. It mirrors the host's button and badge rules, so a styling bug
-shows up there too. Serve the repository and open it in a browser:
+`test/panel.html` is a preview with sample data, including a coloured log. It mirrors the host's button and
+badge rules, so a styling bug shows up there too. Serve the repository and open it in a browser:
 
 ```bash
 python3 -m http.server 8765
@@ -211,13 +314,23 @@ python3 -m http.server 8765
 
 The compiled output is committed because the host serves those files by path. Run `npm run build` after editing
 `src/` and commit `browser/` and `server/` with the change. `prepack` rebuilds them, so `npm pack` and
-`npm publish` always ship what `src/` produced. The browser entry is `browser/pi-web-plugin.js`; the server
-entry is `server/plugin.js`. The package is limited to those two directories, the README and the license.
+`npm publish` always ship what `src/` produced. GitHub Actions fails a release when the committed build no
+longer matches `src/`.
 
-Publishing runs from `.github/workflows/publish.yml` when a GitHub release is published. The release tag must
-match `package.json`, the committed build must match `src/`, and npm receives the packed tarball through
-trusted publishing or the repository's `NPM_TOKEN` secret.
+## Verify a change
+
+Build and restart first (`npm run build`, then `systemctl --user restart pi-web-sessiond`): the host serves
+`browser/` and `server/`, not `src/`.
+
+1. Reload the browser and open the Jobs tab on a workspace with a `jobs.toml`. Every job appears once, and the
+   header lists the config files that were read.
+2. Run a job that colours its output, open **Log**, and confirm the colours are drawn and no `[32m` text is
+   left. Scroll up and down: the position survives the two-second refresh unless you were at the bottom.
+3. Activate and then deactivate a schedule: the state and next run change, and `systemctl --user list-timers`
+   agrees.
+4. Open the panel preview (`test/panel.html`) and check the narrow layout by narrowing the window; the tables
+   become cards and the log stays readable.
 
 ## License
 
-[MIT](LICENSE).
+MIT. See [LICENSE](LICENSE).
